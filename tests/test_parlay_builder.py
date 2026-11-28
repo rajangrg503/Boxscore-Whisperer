@@ -297,3 +297,23 @@ def test_placed_players_are_everyone_with_a_leg_that_night(tmp_path):
     (tmp_path / "a.json").write_text(json.dumps({"legs": [{"pid": 1, "us_date": "2026-11-27"}, {"pid": 2, "us_date": "2026-11-26"}]}))
     (tmp_path / "b.json").write_text(json.dumps({"legs": [{"pid": 3, "us_date": "2026-11-27"}]}))
     assert pb.placed_players("2026-11-27", picks_dir=str(tmp_path)) == {1, 3}
+
+
+def test_latest_rows_orders_snapshots_by_time_taken_not_file_name(tmp_path, monkeypatch):
+    """A US night's snapshots span two Sydney days: 192334.json (the evening) is OLDER than 073501.json."""
+    import json
+    import parlay_builder as pb
+    import prop_context as pc
+    folder = tmp_path / "journal" / "lines" / "2026-11-28"
+    folder.mkdir(parents=True)
+    def snap(name, taken, price):
+        (folder / name).write_text(json.dumps({"taken_at": taken, "events": [{
+            "game": "OKC@MIL", "us_date": "2026-11-28", "start": "2026-11-29T01:10:00+00:00",
+            "rows": [{"player": "Ryan Rollins", "stat": "AST", "kind": "alt", "threshold": 6, "price": price}]}]}))
+    snap("192334.json", "2026-11-28T19:23:34+11:00", 3.45)
+    snap("073501.json", "2026-11-29T07:35:01+11:00", 1.67)
+    monkeypatch.setattr(pb, "ROOT", str(tmp_path))
+    monkeypatch.setattr(pc, "ROOT", str(tmp_path))
+    rows = pb._latest_rows("2026-11-28")
+    assert [r["price"] for _, r in rows] == [1.67]
+    assert pc.lines_snapshot("2026-11-28")["taken_at"].startswith("2026-11-29T07:35")

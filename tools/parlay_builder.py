@@ -87,7 +87,7 @@ def _resolver():
 def _latest_rows(date):
     """Latest pre-tip row per (game, player, stat, kind, line) across the night's snapshots."""
     last = {}
-    for f in sorted(glob.glob(os.path.join(ROOT, "journal", "lines", date, "*.json"))):
+    for f in pc.snapshot_files(date):                   # oldest first by taken_at, never by file name
         try:
             snap = json.load(open(f))
             taken = dt.datetime.fromisoformat(snap["taken_at"])

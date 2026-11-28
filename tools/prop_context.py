@@ -161,8 +161,23 @@ def conservative(r, h=None):
 
 # ---------- lines and names ----------
 
+def snapshot_files(date):
+    """A US date's line snapshots, oldest first BY THE TIME THEY WERE TAKEN. The files are named HHMMSS in
+    Sydney time and a US night spans two Sydney days (the evening before, then the morning), so sorting by
+    name put the evening's 192334.json after the next morning's 073501.json and the builder priced the
+    morning against last night's lines (29 Nov 2026: Rollins 6+ assists shown at 3.45, live 1.67)."""
+    stamped = []
+    for f in glob.glob(os.path.join(ROOT, "journal", "lines", date, "*.json")):
+        try:
+            taken = json.load(open(f)).get("taken_at") or ""
+        except (OSError, ValueError):
+            continue
+        stamped.append((taken, f))
+    return [f for _, f in sorted(stamped)]
+
+
 def lines_snapshot(date):
-    files = sorted(glob.glob(os.path.join(ROOT, "journal", "lines", date, "*.json")))
+    files = snapshot_files(date)
     if not files:
         return None
     return json.load(open(files[-1]))
