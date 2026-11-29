@@ -509,6 +509,21 @@ def annotate_legs(legs, night):
         x["read"] = round(min(max(read, 0.01), 0.99), 3)
         x["read_edge"] = round(x["read"] - 1 / x["price"], 3)
         x["backed"] = backed(x["read_edge"])
+    # The game's advantages on the legs (karma, 29 Nov: longshots "should be based on advantages"): each
+    # Biggest advantages pick tags its own rung and the rung below it (the table's rung ran a step high on
+    # 28 Nov) with how much the read adds and why. None on every other leg.
+    adv = {}
+    for r in night.values():
+        for k in r.get("picks") or []:
+            if k["kind"] != "upside":
+                continue
+            below = max((q for q in RUNGS.get(k["stat"], []) if q < k["rung"]), default=None)
+            for rung in (k["rung"], below):
+                if rung is not None:
+                    adv[(k["pid"], k["stat"], int(rung))] = (round(float(k.get("lift") or 0), 3), list(k.get("why") or []))
+    for x in legs:
+        hit = adv.get((x["pid"], x["stat"], int(round(x["th"])))) if x["kind"] == "alt" else None
+        x["adv"], x["adv_why"] = hit if hit else (None, [])
     return legs
 
 

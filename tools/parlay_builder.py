@@ -810,7 +810,7 @@ def context(leg):
 RANK_DRAWS = 800
 
 
-def _rank(slips, cal, same, top, stake="cash", bet_return=False, n=None, distinct=False):
+def _rank(slips, cal, same, top, stake="cash", bet_return=False, n=None, distinct=False, by="record"):
     """Score every candidate quickly, then price the best ones properly. distinct: each slip kept shares no
     player with the ones above it (karma, 29 Nov: 'it gives the same option over n over'); only when there
     are not enough players for that does a later slip repeat one player, never two."""
@@ -820,7 +820,8 @@ def _rank(slips, cal, same, top, stake="cash", bet_return=False, n=None, distinc
         out.append((e["roi"], legs, e))
     # Expected return first; among near-equal slips the players' own records decide (20 points of
     # record counts like 1 point of return, so it only ever separates slips the price can't).
-    out.sort(key=lambda t: -(t[0] + 0.05 * sum(max(context(x), -0.5) for x in t[1]) / len(t[1])))
+    weight = (lambda x: 4 * (x.get("adv") or 0)) if by == "advantage" else (lambda x: max(context(x), -0.5))
+    out.sort(key=lambda t: -(t[0] + 0.05 * sum(weight(x) for x in t[1]) / len(t[1])))
     if distinct:
         kept, used = [], set()
         for allow in (0, 1):
@@ -848,19 +849,23 @@ def build_ladder(legs, cal, same, lo=1.9, hi=2.15, top=5):
     return _rank([[x] for x in sorted(singles, key=lambda x: -context(x))[:40]] + pairs, cal, same, top)
 
 
-def _pool(legs, purpose, lo, hi, loose):
-    """One leg per player, best own-record first. loose = play mode: any stat, 20+ minutes."""
+def _pool(legs, purpose, lo, hi, loose, by="record"):
+    """One leg per player, best own-record first. loose = play mode: any stat, 20+ minutes.
+    by="advantage": only legs the Game read lists as an advantage (x["adv"]), biggest 'read adds' first."""
     pool = [x for x in legs if eligible(x, "play" if loose else purpose) and lo <= x["price"] <= hi
             and (loose or x["stat"] in SINGLE)]
+    if by == "advantage":
+        pool = [x for x in pool if x.get("adv") is not None]
+        return sorted(_best_per_player(pool, lambda x: -x["adv"]), key=lambda x: -x["adv"])
     return sorted(_best_per_player(pool, lambda x: -context(x)), key=lambda x: -context(x))
 
 
 def build_longshot(legs, cal, same, n_legs=3, lo=2.0, hi=3.6, top=5, stake="cash", bet_return=False, loose=False,
-                   distinct=False):
+                   distinct=False, by="record"):
     """n legs spread over the night's games as evenly as possible, each a single-stat rung in the cheapest
     price band; one leg per player and (unless loose) per team. Any number of legs: with more legs than
     games, games take two or more each."""
-    pool = _pool(legs, "multi", lo, hi, loose)
+    pool = _pool(legs, "multi", lo, hi, loose, by=by)
     per_game = collections.defaultdict(list)
     for x in pool:
         per_game[x["game"]].append(x)
@@ -889,7 +894,7 @@ def build_longshot(legs, cal, same, n_legs=3, lo=2.0, hi=3.6, top=5, stake="cash
         if len(slip) == n_legs and key not in seen:
             seen.add(key)
             slips.append(slip)
-    return _rank(slips, cal, same, top, stake=stake, bet_return=bet_return, distinct=distinct)
+    return _rank(slips, cal, same, top, stake=stake, bet_return=bet_return, distinct=distinct, by=by)
 
 
 def build_sgm(legs, cal, same, game, n_legs=4, lo=1.25, hi=3.6, top=5, bet_return=False, loose=False):

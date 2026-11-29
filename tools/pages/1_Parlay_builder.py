@@ -82,18 +82,18 @@ def legs_for(date, stamp, fitted):  # noqa: D103
 
 @st.cache_data(show_spinner="Building…")
 def built(date, stamp, fitted, mode, n_legs=3, game=None, target=500.0, bonus=False, bet_return=False, loose=False,
-          reads_only=False, read_ok=True):
+          reads_only=False, read_ok=True, by_adv=False):
     legs, cal, same = legs_for(date, stamp, fitted), source_cal(), pb.load_same()
     if reads_only:
         legs = [x for x in legs if x.get("reads_for") and not x.get("reads_against")]
-    if read_ok and not loose:
+    if read_ok and not loose and not by_adv:
         legs = [x for x in legs if (x.get("read_edge") or -1) >= 0]   # our read must rate the leg at the price or better
     stake = "bonus" if bonus else "cash"
     if mode == "ladder":
         return pb.build_ladder(legs, cal, same, top=8)
     if mode == "longshot":
         return pb.build_longshot(legs, cal, same, n_legs, top=6, stake=stake, bet_return=bet_return, loose=loose,
-                                 distinct=True)
+                                 distinct=True, by="advantage" if by_adv else "record")
     if mode == "sgm":
         return pb.build_sgm(legs, cal, same, game, n_legs, top=6, bet_return=bet_return, loose=loose)
     if mode == "big":
@@ -121,6 +121,9 @@ def chance_text(p):
 def reads_text(x):
     """Our reasons for (+) and against (!) the leg: head-to-head, who is out, karma's notes."""
     parts = [f"+ {r}" for r in x.get("reads_for") or []] + [f"! {r}" for r in x.get("reads_against") or []]
+    if x.get("adv") is not None:                       # a Game read advantage: say how much and why first
+        why = "; ".join(x.get("adv_why") or []) or "his season, no adjustment"
+        parts = [f"★ advantage, read adds {100 * x['adv']:+.0f}%: {why}"] + parts
     return "  ·  ".join(parts) if parts else "--"
 
 
@@ -584,10 +587,16 @@ with long_tab:
     long_bonus = b.checkbox("Bonus bet", key="pb_long_bonus")
     long_return = c.checkbox("Bet Return", key="pb_long_return")
     long_loose = d.checkbox("Loosen the rules", key="pb_long_loose", help=PLAY_HELP)
+    long_adv = st.checkbox(
+        "Pick legs from the games' advantages", value=True, key="pb_long_adv",
+        help="karma, 29 Nov: longshots 'should be based on advantages'. Ticked: every leg is a Biggest "
+             "advantages pick from Game read (its rung or the rung below), biggest 'Read adds' first, whatever "
+             "the price mark says; the Reads column leads with the advantage and why. Unticked: the old way, "
+             "ranked on his own record at the rung. Not backtested yet.")
     st.caption("Rungs at 2.0–3.6 spread evenly over the night's games (the price band that gives up least). "
-               "With more legs than games, each game takes two or more.")
+               "With more legs than games, each game takes two or more. Each slip uses different players.")
     ranked = built(date, stamp, fitted, "longshot", n_legs=n_long, bonus=long_bonus, bet_return=long_return,
-                   loose=long_loose, reads_only=reads_only, read_ok=read_ok)
+                   loose=long_loose, reads_only=reads_only, read_ok=read_ok, by_adv=long_adv)
     shown_legs(ranked, n_long)
     render_ranked(ranked, "lon", legs, dict(purpose="multi", lo=2.0, hi=3.6, loose=long_loose),
                   stake="bonus" if long_bonus else "cash", bet_return=long_return)
