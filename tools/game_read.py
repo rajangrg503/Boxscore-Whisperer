@@ -59,7 +59,8 @@ VOLUME = {"PTS": 10, "REB": 4, "AST": 3, "FG3M": 1.5, "PA": 15}
 # Pass-first drivers (karma; NBA Drives: they pass on half or more of their drives): some nights they score,
 # some they set up, so their pick is points + assists, never points or assists alone (27 Nov: Davion 12 pts /
 # 9 ast missed 15+ points but landed 20+ PA; Nembhard scored instead of passing).
-PASS_FIRST = {"Davion Mitchell", "Andrew Nembhard", "Josh Giddey", "Deni Avdija", "Franz Wagner"}
+# 29 Nov: karma added Daniss Jenkins ("jenkins falls under PA guy"): 15 pts + 10 ast v ORL, then 13 + 3.
+PASS_FIRST = {"Davion Mitchell", "Andrew Nembhard", "Josh Giddey", "Deni Avdija", "Franz Wagner", "Daniss Jenkins"}
 PASS_FIRST_STATS = ("PA", "REB", "FG3M")
 # Steady: a rung he cleared in 7+ of his last 10, priced, whatever the matchup says. Biggest advantages only shows
 # where the matchup moves a player, so a player who just does his job every night never showed (karma, 27 Nov:
