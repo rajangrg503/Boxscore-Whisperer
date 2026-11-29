@@ -73,6 +73,7 @@ def night_data(date, stamp, fitted):
     return raw, {g: {"shape": r["shape"], "picks": r["picks"], "steady": r.get("steady", []), "vthem": r.get("vthem", []),
                      "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                               for q in r.get("players", [])},
+                     "outs": pb.team_outs(raw).get(g, {}),
                      "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw)
 
 
@@ -365,13 +366,17 @@ def sgm_block(sg):
                 "the table fills in as Sportsbet adds lines.")
 
 
-def read_table(picks):
+def read_table(picks, outs=None):
+    """outs: {team: players listed out}. Shown per pick because assist and threes picks only paid on
+    short-handed teams over 1-27 Nov (see pb.team_outs)."""
+    outs = outs or {}
     st.dataframe(
         [{"Backed?": backed_text(k.get("edge")),
           "Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (day-to-day)" if k.get("dtd") else "")
                   + ("  (already bet on him)" if k.get("pid") in BET_PIDS else ""),
           "Read says": pct(k["share"]), "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],
           "This season": k.get("season", "--"), "v them": k.get("v_opp", "--"),
+          "Team out": (str(outs[k["team"]]) if k.get("team") in outs else "--"),
           "Why": "  ·  ".join(k["why"]) or "his season, no adjustment",
           "Read v price": (f"{100 * k['edge']:+.0f}% chance" if k.get("edge") is not None else "--"),
           "Sportsbet": (f"{k['price']:.2f}" if k.get("price") else "--")} for k in picks],
@@ -436,15 +441,18 @@ with read_tab:
                                     for pid in sorted(names, key=lambda q: -(up[q][0] - up[q][1])))
                        + ". Backtest 1-27 Nov: backed picks in this group landed 37% v 30% the prices implied "
                          "(68 picks, so a lean, not proof). 28 Nov: Rollins (35 v 23 min) landed 10+, 15+ and 20+ points.")
-            read_table(jump)
+            read_table(jump, r.get("outs"))
         st.subheader("Biggest advantages")
         st.caption("Upside picks: the highest rung he reaches in 25-60% of his games as read. Ordered by 'Read adds': "
                    "how much the read raises his chance at that number over his plain season. Only stats he "
-                   "produces in volume (10+ points, 4+ rebounds, 3+ assists, 1.5+ threes).")
-        read_table([k for k in r["picks"] if k["kind"] == "upside"])
+                   "produces in volume (10+ points, 4+ rebounds, 3+ assists, 1.5+ threes). 'Team out' is how many of "
+                   "his teammates are out. Backtest 1-27 Nov, backed picks: assists +13% a dollar when 3+ were out, "
+                   "-30% with 0-2 out; threes +37% v -30%; rebounds paid either way (+14% and +10%); points 0% v -17%. "
+                   "And the rung above the builder's lost 21% a dollar, so the builder's rung is the one.")
+        read_table([k for k in r["picks"] if k["kind"] == "upside"], r.get("outs"))
         st.subheader("Floors")
         st.caption("Safe picks: the highest rung he clears in 80%+ of his games as read.")
-        read_table([k for k in r["picks"] if k["kind"] == "safe"])
+        read_table([k for k in r["picks"] if k["kind"] == "safe"], r.get("outs"))
         st.subheader("Steady")
         st.caption("karma, 27 Nov: 'coward has been so consistent. why isnt he showing up'. Each player's best "
                    "rung he cleared in 7+ of his last 10, priced, whatever the matchup says. ★ = on karma's own "

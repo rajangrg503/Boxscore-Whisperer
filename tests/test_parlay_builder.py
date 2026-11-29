@@ -324,3 +324,9 @@ def test_latest_rows_orders_snapshots_by_time_taken_not_file_name(tmp_path, monk
     rows = pb._latest_rows("2026-11-28")
     assert [r["price"] for _, r in rows] == [1.67]
     assert pc.lines_snapshot("2026-11-28")["taken_at"].startswith("2026-11-29T07:35")
+
+
+def test_team_outs_counts_per_game_and_team():
+    legs = [{"game": "ORL@DET", "team": "DET", "outs": 5}, {"game": "ORL@DET", "team": "ORL", "outs": None},
+            {"game": "ORL@DET", "team": None, "outs": 2}, {"game": "LAL@MEM", "team": "MEM", "outs": 5}]
+    assert pb.team_outs(legs) == {"ORL@DET": {"DET": 5, "ORL": 0}, "LAL@MEM": {"MEM": 5}}

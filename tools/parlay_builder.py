@@ -170,6 +170,17 @@ def night_games(date):
     return list(dict.fromkeys(g for g in games if g and "@" in g and "None" not in g))
 
 
+def team_outs(legs):
+    """{game: {team: how many of that team's players are listed out}} from the legs' injury fields.
+    Backtest 1-27 Nov: backed assist picks returned +13% when his team had 3+ out and -30% with 0-2 out;
+    backed threes +37% v -30%. Rebounds paid either way."""
+    out = {}
+    for x in legs:
+        if x.get("team") and x.get("game"):
+            out.setdefault(x["game"], {})[x["team"]] = x.get("outs") or 0
+    return out
+
+
 def has_slate(date):
     """True when injuries are known for the night: the injury list was read (save_injuries), or the night
     was projected in the Journal's Tonight tab."""
@@ -584,6 +595,7 @@ def build_feed(dates=None, path=FEED_PATH):
                 read = {g: {"shape": r["shape"], "picks": r["picks"], "steady": r.get("steady", []), "vthem": r.get("vthem", []),
                             "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                                      for q in r.get("players", [])},
+                            "outs": team_outs(legs).get(g, {}),
                             "sgm": sgm.get(g)} for g, r in night.items()}
                 threes = gr.threes_table(night, legs)
             except Exception:                          # noqa: BLE001 -- the builder still publishes without the read
