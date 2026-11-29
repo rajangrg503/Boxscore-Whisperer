@@ -71,6 +71,8 @@ def night_data(date, stamp, fitted):
     gr.annotate_legs(raw, night)
     sgm = gr.game_sgm(night, raw)
     return raw, {g: {"shape": r["shape"], "picks": r["picks"], "steady": r.get("steady", []), "vthem": r.get("vthem", []),
+                     "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
+                              for q in r.get("players", [])},
                      "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw)
 
 
