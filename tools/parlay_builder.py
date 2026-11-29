@@ -810,8 +810,10 @@ def context(leg):
 RANK_DRAWS = 800
 
 
-def _rank(slips, cal, same, top, stake="cash", bet_return=False, n=None):
-    """Score every candidate quickly, then price the best ones properly."""
+def _rank(slips, cal, same, top, stake="cash", bet_return=False, n=None, distinct=False):
+    """Score every candidate quickly, then price the best ones properly. distinct: each slip kept shares no
+    player with the ones above it (karma, 29 Nov: 'it gives the same option over n over'); only when there
+    are not enough players for that does a later slip repeat one player, never two."""
     out = []
     for legs in slips:
         e = evaluate(legs, cal=cal, same=same, stake=stake, bet_return=bet_return, n=n or RANK_DRAWS, one_short=False)
@@ -819,6 +821,16 @@ def _rank(slips, cal, same, top, stake="cash", bet_return=False, n=None):
     # Expected return first; among near-equal slips the players' own records decide (20 points of
     # record counts like 1 point of return, so it only ever separates slips the price can't).
     out.sort(key=lambda t: -(t[0] + 0.05 * sum(max(context(x), -0.5) for x in t[1]) / len(t[1])))
+    if distinct:
+        kept, used = [], set()
+        for allow in (0, 1):
+            for t in out:
+                pids = {x["pid"] for x in t[1]}
+                if len(kept) == top or any(t is k for k in kept) or len(pids & used) > allow:
+                    continue
+                kept.append(t)
+                used |= pids
+        out = kept
     final = []
     for _, legs, _ in out[:top]:
         e = evaluate(legs, cal=cal, same=same, stake=stake, bet_return=bet_return)
@@ -843,7 +855,8 @@ def _pool(legs, purpose, lo, hi, loose):
     return sorted(_best_per_player(pool, lambda x: -context(x)), key=lambda x: -context(x))
 
 
-def build_longshot(legs, cal, same, n_legs=3, lo=2.0, hi=3.6, top=5, stake="cash", bet_return=False, loose=False):
+def build_longshot(legs, cal, same, n_legs=3, lo=2.0, hi=3.6, top=5, stake="cash", bet_return=False, loose=False,
+                   distinct=False):
     """n legs spread over the night's games as evenly as possible, each a single-stat rung in the cheapest
     price band; one leg per player and (unless loose) per team. Any number of legs: with more legs than
     games, games take two or more each."""
@@ -876,7 +889,7 @@ def build_longshot(legs, cal, same, n_legs=3, lo=2.0, hi=3.6, top=5, stake="cash
         if len(slip) == n_legs and key not in seen:
             seen.add(key)
             slips.append(slip)
-    return _rank(slips, cal, same, top, stake=stake, bet_return=bet_return)
+    return _rank(slips, cal, same, top, stake=stake, bet_return=bet_return, distinct=distinct)
 
 
 def build_sgm(legs, cal, same, game, n_legs=4, lo=1.25, hi=3.6, top=5, bet_return=False, loose=False):

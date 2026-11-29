@@ -101,6 +101,9 @@ def test_builders_follow_the_shape_rules():
     pb._annotate(legs, CAL)
     long3 = pb.build_longshot(legs, CAL, SAME, 3, top=3)
     assert long3 and all(len({x["game"] for x in slip}) == 3 for _, slip, _ in long3)
+    diff3 = pb.build_longshot(legs, CAL, SAME, 3, top=3, distinct=True)   # karma, 29 Nov: every longshot different
+    assert len(diff3) >= 2 and not ({x["pid"] for x in diff3[0][1]} & {x["pid"] for x in diff3[1][1]})
+    assert [x["pid"] for x in diff3[0][1]] == [x["pid"] for x in long3[0][1]]      # the best slip still comes first
     sgm = pb.build_sgm(legs, CAL, SAME, "AAA@BBB", 4, top=3)
     assert sgm and all(len({x["pid"] for x in slip}) == 4 for _, slip, _ in sgm)
     assert all(max(sum(x["team"] == t for x in slip) for t in ("AAA", "BBB")) <= 2 for _, slip, _ in sgm)

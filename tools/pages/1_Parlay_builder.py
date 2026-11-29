@@ -92,7 +92,8 @@ def built(date, stamp, fitted, mode, n_legs=3, game=None, target=500.0, bonus=Fa
     if mode == "ladder":
         return pb.build_ladder(legs, cal, same, top=8)
     if mode == "longshot":
-        return pb.build_longshot(legs, cal, same, n_legs, top=6, stake=stake, bet_return=bet_return, loose=loose)
+        return pb.build_longshot(legs, cal, same, n_legs, top=6, stake=stake, bet_return=bet_return, loose=loose,
+                                 distinct=True)
     if mode == "sgm":
         return pb.build_sgm(legs, cal, same, game, n_legs, top=6, bet_return=bet_return, loose=loose)
     if mode == "big":
