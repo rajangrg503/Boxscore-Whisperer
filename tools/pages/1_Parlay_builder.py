@@ -335,6 +335,7 @@ def game_reads(date, stamp, fitted):
     return night_data(date, stamp, fitted)[1]
 
 
+MINUTES_JUMP = 6     # read's minutes this many above his usual: its own table (karma, 29 Nov)
 STAT_WORD = {"PTS": "points", "REB": "rebounds", "AST": "assists", "FG3M": "threes", "PA": "points + assists",
              "PR": "points + rebounds", "RA": "rebounds + assists", "PRA": "points + rebounds + assists"}
 
@@ -406,22 +407,38 @@ with read_tab:
         if r["shape"]:
             with st.expander("How this game is decided (team v team)", expanded=True):
                 st.text("\n".join(line.strip() for line in r["shape"]))
+        all_picks = r["picks"]
         hide_short = st.checkbox(
-            "Hide picks the price is too short for", value=True, key="pb_read_hide_short",
+            "Hide picks the price is too short for", value=False, key="pb_read_hide_short_off",
             help="'Read v price' is the read's chance (mapped to what such reads actually landed at in the 1-25 Nov "
                  "backtest) minus the chance Sportsbet's price implies. ✅ backed: 3+ points above the price. "
                  "⚖️ coin flip: within 3 points either way, shown so you can decide. ❌ not backed: 3+ points "
                  "below, hidden when this is ticked. Picks with no price yet stay.")
         if hide_short:
             r = dict(r, picks=[k for k in r["picks"] if k.get("edge") is None or k["edge"] > -COIN_FLIP])
+        mins = {int(p["pid"]): (p.get("minutes") or 0, p.get("usual_minutes") or 0) for p in r.get("players") or []}
+        mins.update({int(k): tuple(v) for k, v in (r.get("mins") or {}).items()})
+        up = {pid: m for pid, m in mins.items() if m[0] - m[1] >= MINUTES_JUMP}
+        jump = sorted([k for k in all_picks if k.get("pid") in up],
+                      key=lambda k: (-(up[k["pid"]][0] - up[k["pid"]][1]), -(k.get("edge") if k.get("edge") is not None else -9)))
+        if jump:
+            st.subheader("Minutes going up")
+            names = {k["pid"]: k["player"] for k in jump}
+            st.caption("karma, 29 Nov. Every pick, whatever the mark, for players the read expects to play "
+                       f"{MINUTES_JUMP}+ minutes more than usual: "
+                       + ";  ".join(f"{names[pid]} {up[pid][0]:.0f} min (usual {up[pid][1]:.0f})"
+                                    for pid in sorted(names, key=lambda q: -(up[q][0] - up[q][1])))
+                       + ". Backtest 1-27 Nov: backed picks in this group landed 37% v 30% the prices implied "
+                         "(68 picks, so a lean, not proof). 28 Nov: Rollins (35 v 23 min) landed 10+, 15+ and 20+ points.")
+            read_table(jump)
         st.subheader("Biggest advantages")
         st.caption("Upside picks: the highest rung he reaches in 25-60% of his games as read. Ordered by 'Read adds': "
                    "how much the read raises his chance at that number over his plain season. Only stats he "
                    "produces in volume (10+ points, 4+ rebounds, 3+ assists, 1.5+ threes).")
-        read_table([k for k in r["picks"] if k["kind"] == "upside"][:12])
+        read_table([k for k in r["picks"] if k["kind"] == "upside"])
         st.subheader("Floors")
         st.caption("Safe picks: the highest rung he clears in 80%+ of his games as read.")
-        read_table([k for k in r["picks"] if k["kind"] == "safe"][:14])
+        read_table([k for k in r["picks"] if k["kind"] == "safe"])
         st.subheader("Steady")
         st.caption("karma, 27 Nov: 'coward has been so consistent. why isnt he showing up'. Each player's best "
                    "rung he cleared in 7+ of his last 10, priced, whatever the matchup says. ★ = on karma's own "
