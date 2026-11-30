@@ -290,9 +290,12 @@ fitted = (len(cal.get("fitted_on", [])), pb.VERSION)
 all_legs = legs_for(date, stamp, fitted)
 PLACED = None if FEED_MODE else pb.placed_today(date)
 BET_PIDS = set() if FEED_MODE else pb.placed_players(date)
-if not all_legs:
-    st.info("No priced legs saved for this night.")
-    st.stop()
+NO_PRICES = not all_legs
+if NO_PRICES:
+    # karma, 30 Nov: "can you make it show without sports line". The read never needs a price (game_read reads
+    # games with no lines from the team rosters), so show the Game read on its own until Sportsbet's lines open.
+    st.info("No Sportsbet lines saved for this night yet, so this is the Game read only, with no prices. "
+            "Press **Save Sportsbet's lines now** once the player props open to add prices and the other tabs.")
 with_read = sum(1 for x in all_legs if x["kind"] == "alt" and x.get("reads_for") and not x.get("reads_against"))
 reads_only = st.checkbox(
     f"Only build from legs with a read behind them ({with_read} of them tonight)", key="pb_reads_only",
@@ -332,9 +335,12 @@ with st.expander("How to read the numbers"):
         "and karma's own notes. Among legs that cost the same, more reads rank higher. Over the 23 saved nights "
         "reads like these have not been shown to beat the price, which is why every one is shown rather than trusted.")
 
-read_tab, threes_tab, check_tab, ladder_tab, long_tab, sgm_tab, big_tab, bonus_tab, score_tab = st.tabs(
-    ["Game read", "Threes v them", "Check a slip", "Ladder", "Longshot", "Same-game multi", "Big ticket", "Bonus bet",
-     "Scoreboard"])
+if NO_PRICES:
+    read_tab = st.tabs(["Game read"])[0]
+else:
+    read_tab, threes_tab, check_tab, ladder_tab, long_tab, sgm_tab, big_tab, bonus_tab, score_tab = st.tabs(
+        ["Game read", "Threes v them", "Check a slip", "Ladder", "Longshot", "Same-game multi", "Big ticket",
+         "Bonus bet", "Scoreboard"])
 
 
 @st.cache_data(show_spinner="Reading the games…")
@@ -494,6 +500,9 @@ with read_tab:
                                         if x["kind"] == "alt" and (x["pid"], x["stat"], float(x["th"])) in wanted]
             st.toast("Loaded into Check a slip")
 
+
+if NO_PRICES:          # the price tabs need saved lines
+    st.stop()
 
 with threes_tab:
     threes = night_data(date, stamp, fitted)[2]
