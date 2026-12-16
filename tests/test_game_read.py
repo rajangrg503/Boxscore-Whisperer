@@ -255,3 +255,24 @@ def test_small_slate_lifts_the_per_game_cap():
     reads = {"G1": {"picks": [_pick(f"P{i}", i, "FG3M", 3, 3.0, 0.1 - i / 100) for i in range(5)]},
              "G2": {"picks": [_pick(f"Q{i}", 10 + i, "REB", 8, 2.5, 0.05) for i in range(5)]}}
     assert len(gr.tonight_card(reads, [], top=8)) == 8                       # 4 a game on a 2-game night
+
+
+
+def test_games_without_tonights_absent_key_men_are_blended_in(monkeypatch):
+    """Castle without Fox and Harper (16 Dec 2026): those games count, the read moves toward them."""
+    import datetime as dt
+    import game_read as gr
+    import prop_context as pc
+    rows = []
+    for i in range(20):
+        day = dt.date(2026, 12, 10) - dt.timedelta(days=2 * i)
+        alone = i < 4                                    # the 4 latest games: without the key man
+        rows.append({"GAME_DATE": day.strftime("%b %d, %Y"), "MATCHUP": "SAS vs. CLE", "MIN": 32,
+                     "PTS": 24 if alone else 16, "REB": 5, "AST": 6, "FG3M": 2, "FG3A": 5})
+    monkeypatch.setattr(pc, "rows_for", lambda pid, seasons, before=None: rows)
+    played = {pc._date(r) for r in rows[4:]}
+    without = [("Key Man", 30.0, played), ("Bench Guy", 22.0, {pc._date(r) for r in rows})]   # bench guy played them all
+    plain = gr.player_read(1, "Castle", "SAS", "CLE", dt.date(2026, 12, 15))
+    read = gr.player_read(1, "Castle", "SAS", "CLE", dt.date(2026, 12, 15), without=without)
+    assert read["stats"]["PTS"]["expected"] > plain["stats"]["PTS"]["expected"]
+    assert any("without Key Man (4 games)" in w for w in read["stats"]["PTS"]["why"])

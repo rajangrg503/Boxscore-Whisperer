@@ -465,13 +465,14 @@ if not NO_PRICES:
         st.caption("The builder's picks, with the rules we settled on applied for you: backed picks only, the "
                    "builder's rung (or one below on a ladder), never above; best edge first, with rebounds and threes given a "
                    "head start because those "
-                   "paid in the 1-29 Nov test (rebounds +10%, threes +17%) while points lost at every rung; nothing "
+                   "paid over 39 saved nights (threes +9% a dollar, still +14% in December; rebounds +3%, though "
+                   "-14% in December) while points (-7%) and assists (-14%) lost; nothing "
                    "under 1.40; one pick a player, two a game (more on a small slate). Read the 'Check' column before you bet.")
         cols = st.columns([2, 1])
         with cols[0]:
             add_pa = st.checkbox("Also show points and assists (they lost money in the test)", value=False,
                                  key="pb_card_pa")
-            add_more = st.checkbox("Also combos and normal-night prices (from 'More with a good price'; untested)",
+            add_more = st.checkbox("Also 'More with a good price' (lost 8% a dollar in the backtest)",
                                    value=False, key="pb_card_more")
         with cols[1]:
             card_top = st.number_input("How many", 3, 20, 8, key="pb_card_top")
@@ -597,8 +598,9 @@ with read_tab:
             st.subheader("More with a good price")
             st.caption("karma, 16 Dec: 'no jamal murray ... no castle pts or pra?'. Backed rungs the list above leaves "
                        "out: combos (points + rebounds + assists and the rest), and players whose ordinary night "
-                       "already beats the price even though the matchup adds little. Not in the backtests yet, so "
-                       "they're kept apart; the reason is the first thing in 'Why'.")
+                       "already beats the price even though the matchup adds little. **Backtested over 39 nights "
+                       "they lost 8% a dollar** (combos -5%, single stats -14%, threes -30%; RA alone broke even), "
+                       "against +5% for the backed rebounds and threes above. For information, not for betting.")
             read_table(r["more"], r.get("outs"))
         if r.get("unpriced"):
             st.caption("**No Sportsbet lines for:** " + ";  ".join(

@@ -203,7 +203,14 @@ THIN_SEASON = 5          # fewer games than this this season: the read needs hel
 THIN_FILL = 20           # ... and is topped up to this many games with his most recent ones from last season
 
 
-def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None, kind=None, allow_last_season=False):
+WITHOUT_MIN_GAMES = 3      # games this season without tonight's absent teammates before they count
+WITHOUT_FULL_AT = 8        # ... weight they get: n / this, capped at WITHOUT_MAX
+WITHOUT_MAX = 0.6
+KEY_ABSENT_MIN = 22        # an absent teammate counts if he averaged this many minutes when he played
+
+
+def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None, kind=None, allow_last_season=False,
+                without=None):
     """His expected line and spread tonight, by stat, with every adjustment named. None if too few games.
 
     allow_last_season: a player Sportsbet prices tonight but who has played under 5 games this season (back
@@ -233,12 +240,39 @@ def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None,
                  + (f" ({', '.join(map(str, now_min))} min)" if now_min else "")
                  + (f": read uses his last-season rates at those minutes; if he's back to full minutes the "
                     f"read is too low" if thin else ": read uses his last-season games, so check his minutes"))
+    # His games WITHOUT tonight's absent teammates (karma, 16 Dec 2026: "without fox and harper, castle pts should've
+    # rung ... higher rung too, no?"). Castle without both: 21.7 pts, 8.7 ast, 37 min over 3 games, against 17.0 and
+    # 6.1 with either. The season read averaged them away, and the slate's teammates-out lift adds nothing once a
+    # player has a few such games (it assumes they're already in his numbers). So they're blended in here.
+    # `without`: [(name, minutes, dates he played)], most minutes first. If too few games are missing ALL of them,
+    # the least-used absentee is dropped until enough are (Keldon Johnson played in every Castle game Fox and Harper
+    # missed, so "without Fox and Harper" is what counts there).
+    absent, matched, names_out = list(without or []), [], ()
+    while absent:
+        dates_in = set().union(*(a[2] for a in absent))
+        matched = [x for x in season if pc._date(x) not in dates_in]
+        if len(matched) >= WITHOUT_MIN_GAMES:
+            names_out = tuple(a[0] for a in absent)
+            break
+        absent.pop()
+        matched = []
+    use_without = bool(names_out) and WITHOUT_MIN_GAMES <= len(matched) <= len(season) - WITHOUT_MIN_GAMES
+    w_without = min(WITHOUT_MAX, len(matched) / WITHOUT_FULL_AT) if use_without else 0.0
     for stat in STATS + COMBOS:
         total_min = sum(pc.nf(x["MIN"]) for x in season)
         per_min = sum(pc.value(x, stat) for x in season) / total_min if total_min else 0
         if per_min <= 0:
             continue
         why, mult = ([thin_note] if thin_note else []), 1.0
+        if use_without:
+            m_min = sum(pc.nf(x["MIN"]) for x in matched)
+            rate_m = sum(pc.value(x, stat) for x in matched) / m_min if m_min else per_min
+            own = _clip(((1 - w_without) * per_min + w_without * rate_m) / per_min, 0.85, 1.30)
+            if abs(own - 1) >= 0.02:
+                avg = st.mean(pc.value(x, stat) for x in matched)
+                why.append(f"without {', '.join(names_out[:3])} ({len(matched)} games) he's averaged {avg:.1f} "
+                           f"{NAMES[stat]}: read x{own:.2f}")
+                mult *= own
         # ONE opponent adjustment. His own games v them and what they allow his type are two views of the same
         # thing (his games are part of what they allowed), so they are averaged, never multiplied together.
         opp_moves = []
@@ -256,7 +290,7 @@ def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None,
         if opp_moves:
             cap = OPP_CAP[0] if stat == "FG3M" else OPP_CAP[1]   # threes swing the most from night to night
             mult *= 1 + _clip(st.mean(opp_moves), -cap, cap)
-        if lift and stat in lift and abs(lift[stat] - 1) >= 0.02:
+        if lift and stat in lift and abs(lift[stat] - 1) >= 0.02 and not use_without:
             why.append(f"teammates out lift his {NAMES[stat]} {lift[stat]:.2f}x (projected slate)")
             mult *= _clip(lift[stat], 0.85, 1.30)
         if abs(minutes - usual) >= 2:
@@ -327,6 +361,23 @@ def _roster(team):
         return []
 
 
+def _absent_teammates(date, day):
+    """{team: [(name, minutes a game, dates he played this season)], most minutes first} for the key players listed
+    out tonight (22+ minutes when they played)."""
+    out = {}
+    for team, listed in (pb.load_injuries(date).get("teams") or {}).items():
+        keys = []
+        for e in listed.get("out", []):
+            if not e.get("pid"):
+                continue
+            rows = [r for r in pc.rows_for(e["pid"], [pc.season_of(day)]) if pc._date(r) < day and pc.nf(r["MIN"]) > 0]
+            if rows and st.mean(pc.nf(r["MIN"]) for r in rows) >= KEY_ABSENT_MIN:     # key men only
+                keys.append((e["name"], st.mean(pc.nf(r["MIN"]) for r in rows), {pc._date(r) for r in rows}))
+        if keys:
+            out[team] = sorted(keys, key=lambda k: -k[1])
+    return out
+
+
 def read_night(date, legs=None, game=None):
     """{game: {"shape": [...], "players": [player_read...], "picks": [...]}} for every game of the night.
     Games with saved lines use the players Sportsbet lists; games without use the team rosters."""
@@ -339,6 +390,7 @@ def read_night(date, legs=None, game=None):
     slate = {p["pid"]: p for g in (pc.slate_file(date) or {}).get("games", [])
              for players in g.get("players", {}).values() for p in players}
     price = {(x["pid"], x["stat"], x["th"]): x["price"] for x in legs if x["kind"] == "alt"}
+    without = _absent_teammates(date, day)
     seen, by_game = set(), {}
     for x in legs:
         if (game and x["game"] != game) or x["pid"] in seen or not x.get("team") or x.get("is_out"):
@@ -346,7 +398,8 @@ def read_night(date, legs=None, game=None):
         seen.add(x["pid"])
         s = slate.get(x["pid"], {})
         read = player_read(x["pid"], x["player"], x["team"], x["opp"], day, minutes=s.get("min"),
-                           lift=s.get("lift"), allows=allows, kind=kind, allow_last_season=True)
+                           lift=s.get("lift"), allows=allows, kind=kind, allow_last_season=True,
+                           without=without.get(x["team"]))
         if read and read["minutes"] >= (12 if read.get("thin") else 18):    # back from injury: shown at his minutes
             read["dtd"] = bool(x.get("dtd"))
             by_game.setdefault(x["game"], []).append(read)
