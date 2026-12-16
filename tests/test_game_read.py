@@ -178,3 +178,21 @@ def test_roles_come_from_what_he_does_not_his_listing(monkeypatch):
     assert gr.player_role(5, logs, "t") == "scoring guard"
     assert gr.player_role(6, logs, "t") is None                   # no body on file
     assert gr.ROLE_GROUP["rebounding wing"] == "wing" and gr.ROLE_GROUP["scoring guard"] == "guard"
+
+
+def test_player_back_from_injury_is_read_from_last_season_too(monkeypatch):
+    """karma, 16 Dec 2026: Tobias Harris (1 game this season, back from injury) was left off the builder."""
+    import datetime as dt
+    import game_read as gr
+    import prop_context as pc
+    rows = [{"GAME_DATE": "Dec 13, 2026", "MATCHUP": "SAS vs. CLE", "MIN": 15, "PTS": 6, "REB": 4, "AST": 1,
+             "FG3M": 0, "FG3A": 1}]
+    for i in range(20):
+        rows.append({"GAME_DATE": (dt.date(2026, 4, 1) - dt.timedelta(days=2 * i)).strftime("%b %d, %Y"),
+                     "MATCHUP": "DET vs. NYK", "MIN": 32, "PTS": 15, "REB": 6 + i % 3, "AST": 2, "FG3M": 1, "FG3A": 3})
+    monkeypatch.setattr(pc, "rows_for", lambda pid, seasons, before=None: rows)
+    day = dt.date(2026, 12, 15)
+    assert gr.player_read(1, "Tobias Harris", "SAS", "CLE", day) is None
+    read = gr.player_read(1, "Tobias Harris", "SAS", "CLE", day, allow_last_season=True)
+    assert read and read["thin"] == 1 and read["games"] == 20
+    assert "only 1 game this season (15 min)" in read["stats"]["REB"]["why"][0]

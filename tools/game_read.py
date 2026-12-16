@@ -189,23 +189,42 @@ def opponent_allows(season):
     return {stat: oa.allows_all(stat, L=logs, kind_fn=kind) for stat in STATS + COMBOS}, kind
 
 
-def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None, kind=None):
-    """His expected line and spread tonight, by stat, with every adjustment named. None if too few games."""
+THIN_SEASON = 5          # fewer games than this this season: the read needs help from last season
+THIN_FILL = 20           # ... and is topped up to this many games with his most recent ones from last season
+
+
+def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None, kind=None, allow_last_season=False):
+    """His expected line and spread tonight, by stat, with every adjustment named. None if too few games.
+
+    allow_last_season: a player Sportsbet prices tonight but who has played under 5 games this season (back
+    from injury, like Tobias Harris on 15 Dec 2026 with one game) is read from his last-season games too,
+    instead of being left off the builder. karma, 16 Dec 2026: "skipping important players". The read says so
+    in every stat's reasons, and carries thin=<games this season> so the page can mark it."""
     last = pc.prev_season(pc.season_of(day))
     prior = [x for x in pc.rows_for(pid, [pc.prev_season(last), last, pc.season_of(day)]) if pc._date(x) < day]
     season = [x for x in prior if pc.season_of(pc._date(x)) == pc.season_of(day) and pc.nf(x["MIN"]) >= 10]
-    if len(season) < 5:
-        return None
+    thin = None
+    if len(season) < THIN_SEASON:
+        older = [x for x in prior if pc.season_of(pc._date(x)) == last and pc.nf(x["MIN"]) >= 10]
+        if not allow_last_season or len(older) < THIN_SEASON:
+            return None
+        thin = len(season)
+        season = season + older[:THIN_FILL - len(season)]
     usual = st.mean(pc.nf(x["MIN"]) for x in season[:10])
     minutes = (max(minutes, usual) if MINUTES_FLOOR_USUAL else minutes) if minutes else usual
     out = {"pid": pid, "player": name, "team": team, "opp": opp, "minutes": round(minutes, 1),
-           "usual_minutes": round(usual, 1), "games": len(season), "stats": {}}
+           "usual_minutes": round(usual, 1), "games": len(season), "stats": {}, "thin": thin}
+    now_min = [round(pc.nf(x["MIN"])) for x in season[:thin or 0]]
+    thin_note = (None if thin is None else
+                 f"only {thin} game{'' if thin == 1 else 's'} this season"
+                 + (f" ({', '.join(map(str, now_min))} min)" if now_min else "")
+                 + f": read uses his last-season games at {usual:.0f} min, so check he's back to full minutes")
     for stat in STATS + COMBOS:
         total_min = sum(pc.nf(x["MIN"]) for x in season)
         per_min = sum(pc.value(x, stat) for x in season) / total_min if total_min else 0
         if per_min <= 0:
             continue
-        why, mult = [], 1.0
+        why, mult = ([thin_note] if thin_note else []), 1.0
         # ONE opponent adjustment. His own games v them and what they allow his type are two views of the same
         # thing (his games are part of what they allowed), so they are averaged, never multiplied together.
         opp_moves = []
@@ -310,7 +329,7 @@ def read_night(date, legs=None, game=None):
         seen.add(x["pid"])
         s = slate.get(x["pid"], {})
         read = player_read(x["pid"], x["player"], x["team"], x["opp"], day, minutes=s.get("min"),
-                           lift=s.get("lift"), allows=allows, kind=kind)
+                           lift=s.get("lift"), allows=allows, kind=kind, allow_last_season=True)
         if read and read["minutes"] >= 18:
             read["dtd"] = bool(x.get("dtd"))
             by_game.setdefault(x["game"], []).append(read)
