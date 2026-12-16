@@ -24,6 +24,7 @@ journal/review/<date>.md. tools/update_all.py runs it once a week.
 import argparse
 import collections
 import datetime as dt
+import glob
 import json
 import os
 import sys
@@ -145,6 +146,91 @@ def _ret(rows):
     return {"n": n, "hit": round(h / n, 3), "ret": round(sum((r["price"] - 1) if r["hit"] else -1 for r in rows) / n, 3)}
 
 
+# ------------------------------------------------------------------ closing line value
+# karma, 17 Dec 2026 (after @LuluDigs' "How to spot an inflated line"): did our price beat the last price
+# Sportsbet showed before tip? Beating the close is the quickest sign a method has an edge -- win/loss needs
+# hundreds of bets to say anything, CLV says something after dozens. The Mac saves the lines every 30 min while
+# it is awake, so "close" is the last snapshot before tip; the gap to tip is kept so stale closes can be ignored.
+CLV_MAX_GAP_H = 3          # a "close" taken more than 3h before tip isn't the close
+
+
+def closing_prices(date):
+    """{(player, stat, kind, line): (over price, taken_at, tip)} from the last snapshot before each game's tip."""
+    last = {}
+    for f in pc.snapshot_files(date):
+        try:
+            snap = json.load(open(f))
+            taken = dt.datetime.fromisoformat(snap["taken_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for ev in snap.get("events", []):
+            if ev.get("us_date") not in (None, date):
+                continue
+            try:
+                tip = dt.datetime.fromisoformat(ev["start"])
+            except (KeyError, ValueError, TypeError):
+                tip = None
+            if tip and taken >= tip:
+                continue
+            for r in ev.get("rows", []):
+                if r.get("kind") == "alt":
+                    key, price = (pc.norm(r["player"]), r["stat"], "alt", float(r["threshold"])), r.get("price")
+                else:
+                    key, price = (pc.norm(r["player"]), r["stat"], "ou", float(r["line"])), r.get("over")
+                if price:
+                    last[key] = (float(price), taken, tip)
+    return last
+
+
+def bet_clv(bet, closes):
+    """CLV for a one-leg over bet: price / closing price - 1, or None when there is no usable close."""
+    legs = bet.get("legs") or []
+    if len(legs) != 1 or bet.get("legs_on_slip", 1) != 1 or (legs[0].get("side") or "over") != "over":
+        return None
+    leg, price = legs[0], float(bet.get("price") or legs[0].get("price") or 0)
+    try:
+        placed = dt.datetime.fromisoformat(bet["placed_at"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    line = float(leg["line"])
+    cands = [closes.get((pc.norm(leg["player"]), leg["stat"], "ou", line)),
+             closes.get((pc.norm(leg["player"]), leg["stat"], "alt", line + 0.5))]
+    cands = [c for c in cands if c and c[1] > placed and (not c[2] or (c[2] - c[1]).total_seconds() <= CLV_MAX_GAP_H * 3600)]
+    if not price or not cands:
+        return None
+    close = min(cands, key=lambda c: abs(c[0] - price))      # main line or X+ rung: the one priced like the bet
+    return {"player": leg["player"], "stat": leg["stat"], "line": line, "price": price, "close": close[0],
+            "clv": round(price / close[0] - 1, 4), "us_date": leg["us_date"], "by": bet.get("picked_by") or "?"}
+
+
+def clv_report(dates):
+    picks = []
+    for f in glob.glob(os.path.join(ROOT, "journal", "picks", "*.json")):
+        try:
+            b = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        if b.get("source") == "sportsbet" and not b.get("exclude_from_record") and (b.get("legs") or [{}])[0].get("us_date") in dates:
+            picks.append(b)
+    closes, rows = {}, []
+    for b in picks:
+        d = b["legs"][0]["us_date"]
+        if d not in closes:
+            closes[d] = closing_prices(d)
+        r = bet_clv(b, closes[d])
+        if r:
+            rows.append(r)
+
+    def summ(rs):
+        if not rs:
+            return None
+        return {"n": len(rs), "avg": round(sum(r["clv"] for r in rs) / len(rs), 4),
+                "beat": round(sum(r["clv"] > 0.005 for r in rs) / len(rs), 3),
+                "worse": round(sum(r["clv"] < -0.005 for r in rs) / len(rs), 3)}
+    return {"all": summ(rows), "by": {k: summ([r for r in rows if r["by"] == k]) for k in sorted({r["by"] for r in rows})},
+            "rows": sorted(rows, key=lambda r: r["clv"])}
+
+
 def review(days=7, budget_secs=None):
     until = time.time() + budget_secs if budget_secs else None
     nights = finished_nights()
@@ -195,6 +281,10 @@ def review(days=7, budget_secs=None):
            "miss_count": len(surprises), "player_rows": len(players), "by_stat": dict(by_stat),
            "factors": factors, "repeat": [{"player": k[0], "stat": k[1], "times": v} for k, v in repeat.most_common()
                       if v >= (2 if len(recent) <= 10 else 3)][:12]}
+    try:
+        out["clv"] = clv_report(set(recent) | set(finished_nights()[-30:]))
+    except Exception as error:                          # noqa: BLE001 -- the review still stands without it
+        out["clv"] = {"error": str(error)[:120]}
     os.makedirs(CACHE, exist_ok=True)
     json.dump(out, open(os.path.join(CACHE, "latest.json"), "w"), indent=1)
     write_md(out)
@@ -227,6 +317,12 @@ def write_md(r):
     lines += ["", f"## What the builder missed ({r['miss_count']} big beats out of {r['player_rows']} player-stats read)", ""]
     lines += [f"- {f['factor']}: {100 * f['in_misses']:.0f}% of misses v {100 * f['in_all']:.0f}% of all reads "
               f"(**{f['x']:.1f}x**, {f['n']} times)" for f in r["factors"]]
+    c = r.get("clv") or {}
+    if c.get("all"):
+        lines += ["", "## Did we beat the closing price? (singles, last 30 nights)", "",
+                  f"All: {c['all']['n']} bets, average {100 * c['all']['avg']:+.1f}% v the close, "
+                  f"beat it {100 * c['all']['beat']:.0f}%, worse {100 * c['all']['worse']:.0f}%"]
+        lines += [f"- {k}: {v['n']} bets, {100 * v['avg']:+.1f}%, beat {100 * v['beat']:.0f}%" for k, v in c["by"].items() if v]
     if r["repeat"]:
         lines += ["", "Missed more than once: " + ", ".join(f"{x['player']} {x['stat']} ({x['times']}x)" for x in r["repeat"])]
     lines += ["", "Biggest beats:"] + [

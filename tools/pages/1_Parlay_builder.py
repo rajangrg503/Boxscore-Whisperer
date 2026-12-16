@@ -844,6 +844,15 @@ def review_section(r):
                    "wrinkle worth a backtest; a factor needs 10+ misses before it means much.")
         st.dataframe([{"": f["factor"], "Misses": f"{100 * f['in_misses']:.0f}%", "All reads": f"{100 * f['in_all']:.0f}%",
                        "x": f"{f['x']:.1f}x", "Times": f["n"]} for f in r["factors"]], hide_index=True, width="stretch")
+    c = r.get("clv") or {}
+    if c.get("all"):
+        a = c["all"]
+        st.markdown(f"**Did we beat the closing price?** Singles over the last 30 nights: {a['n']} bets, "
+                    f"average **{100 * a['avg']:+.1f}%** against Sportsbet's last price before tip; better than "
+                    f"the close {100 * a['beat']:.0f}% of the time, worse {100 * a['worse']:.0f}%.")
+        st.caption("Beating the close is the quickest sign of a real edge: it shows up after dozens of bets, "
+                   "win/loss needs hundreds. 'Close' is the Mac's last saved line before tip (within 3 hours).  "
+                   + " · ".join(f"{k}: {v['n']} bets {100 * v['avg']:+.1f}%" for k, v in c["by"].items() if v))
     if r.get("repeat"):
         st.caption("Missed more than once: " + ", ".join(f"{x['player']} {x['stat']} ({x['times']}x)" for x in r["repeat"]))
     with st.expander("Biggest beats"):

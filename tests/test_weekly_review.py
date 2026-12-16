@@ -56,3 +56,25 @@ def test_cached_night_regrades_old_versions_and_respects_budget(tmp_path, monkey
     monkeypatch.setattr(wr, "grade_night", lambda d: {"v": wr.CACHE_VERSION, "picks": [], "more": [], "ra": [], "players": []})
     assert wr.cached_night("2026-12-01")["v"] == wr.CACHE_VERSION
     assert wr.cached_night("2026-12-02", budget_until=1) is None        # out of time: leave it for next run
+
+
+def test_clv_uses_the_last_pre_tip_price_after_the_bet(tmp_path, monkeypatch):
+    import prop_context as pc
+    tip = "2026-12-17T00:10:00+00:00"
+    snaps = []
+    for name, taken, price in (("a", "2026-12-16T19:00:00+11:00", 4.8), ("b", "2026-12-17T10:30:00+11:00", 4.5),
+                               ("c", "2026-12-17T11:30:00+11:00", 2.0)):          # c is after tip: ignored
+        f = tmp_path / f"{name}.json"
+        json.dump({"taken_at": taken, "events": [{"game": "MIA@MEM", "us_date": "2026-12-16", "start": tip, "rows": [
+            {"player": "Kris Murray", "stat": "REB", "kind": "alt", "threshold": 6, "price": price},
+            {"player": "Kris Murray", "stat": "REB", "kind": "ou", "line": 3.5, "over": 1.9, "under": 1.86}]}]}, open(f, "w"))
+        snaps.append(str(f))
+    monkeypatch.setattr(pc, "snapshot_files", lambda date: snaps)
+    closes = wr.closing_prices("2026-12-16")
+    bet = {"price": 4.8, "legs_on_slip": 1, "placed_at": "2026-12-16T19:23:00+11:00", "picked_by": "boxscore whisperer",
+           "legs": [{"player": "Kris Murray", "stat": "REB", "line": 5.5, "side": "over", "us_date": "2026-12-16"}]}
+    r = wr.bet_clv(bet, closes)
+    assert r["close"] == 4.5 and round(r["clv"], 3) == round(4.8 / 4.5 - 1, 3)
+    main = dict(bet, price=1.9, legs=[dict(bet["legs"][0], line=3.5)])
+    assert wr.bet_clv(main, closes)["close"] == 1.9                       # the over/under line, not an X+ rung
+    assert wr.bet_clv(dict(bet, placed_at="2026-12-17T10:45:00+11:00"), closes) is None   # no close after the bet
