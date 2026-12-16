@@ -193,6 +193,14 @@ PLACED = None          # set once the night is chosen: bets already placed (Jour
 COIN_FLIP = 0.03          # within 3 points of the price either way: too close to call (game_read.COIN_FLIP)
 
 
+def below_text(b):
+    """The next priced rung under an upside pick: its price, the read's chance there and read v price."""
+    if not b:
+        return "--"
+    return (f"{b['rung']}+ @{b['price']:.2f}" + (f" · read {pct(b['share'])}" if b.get("share") is not None else "")
+            + (f" · {100 * b['edge']:+.0f}%" if b.get("edge") is not None else ""))
+
+
 def range_text(r):
     """His low / middle / high night as read (20th / 50th / 80th percentile of his games)."""
     return "--" if not r else " · ".join(f"{v:g}" for v in r)
@@ -450,6 +458,7 @@ def read_table(picks, outs=None):
                   + ("  (already bet on him)" if k.get("pid") in BET_PIDS else ""),
           "Read says": pct(k["share"]), "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],
           "Range (low · mid · high)": range_text(k.get("range")),
+          "One rung below": below_text(k.get("below")),
           "This season": k.get("season", "--"), "v them": k.get("v_opp", "--"),
           "Team out": (str(outs[k["team"]]) if k.get("team") in outs else "--"),
           "Why": "  ·  ".join(k["why"]) or "his season, no adjustment",

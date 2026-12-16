@@ -264,8 +264,8 @@ def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None,
         if per_min <= 0:
             continue
         why, mult = ([thin_note] if thin_note else []), 1.0
-        if use_without:
-            m_min = sum(pc.nf(x["MIN"]) for x in matched)
+        if use_without and stat != "FG3M":             # threes: backtest 1 Nov-14 Dec, blending them in cut the
+            m_min = sum(pc.nf(x["MIN"]) for x in matched)  # backed threes from +9% to 0%; rebounds +3% -> +5%
             rate_m = sum(pc.value(x, stat) for x in matched) / m_min if m_min else per_min
             own = _clip(((1 - w_without) * per_min + w_without * rate_m) / per_min, 0.85, 1.30)
             if abs(own - 1) >= 0.02:
@@ -464,6 +464,19 @@ def read_night(date, legs=None, game=None):
         for k in picks:                                 # the read against the price, after the backtest's correction
             k["edge"] = (round(calibrated(k["share"]) - 1 / k["price"], 3) if k.get("price") else None)
             k["backed"] = backed(k["edge"])
+        chances = {(p["pid"], st_): s_.get("chance") or {} for p in players for st_, s_ in p["stats"].items()}
+
+        def _below(k):
+            """The next priced rung under an upside pick, with the read's chance and edge there (karma, 16 Dec 2026:
+            Aday Mara's 8+ and 10+ rebounds landed 19 of 19, but the builder only ever showed his 12+)."""
+            lower = [r for r in RUNGS[k["stat"]] if r < k["rung"]]
+            for r in reversed(lower):
+                pr = price.get((k["pid"], k["stat"], float(r))) or price.get((k["pid"], k["stat"], r))
+                if pr:
+                    ch = chances.get((k["pid"], k["stat"]), {}).get(str(r))
+                    return {"rung": r, "price": pr, "share": ch,
+                            "edge": round(calibrated(ch) - 1 / pr, 3) if ch is not None else None}
+            return None
         # "More with a good price" (karma, 16 Dec 2026: "no jamal murray ... no castle pts or pra?"): backed
         # upside rungs the main list leaves out -- combos (PR, PA, RA, PRA), and rungs where the read adds little
         # but his ordinary night still beats the price. Kept apart from "picks": not in the backtests yet.
@@ -492,6 +505,9 @@ def read_night(date, legs=None, game=None):
                              "range": s_.get("range"), "thin": p.get("thin"), "price": pr, "edge": edge,
                              "backed": backed(edge), "more": True})
         more.sort(key=lambda k: -k["edge"])
+        for k in picks + more:
+            if k["kind"] == "upside":
+                k["below"] = _below(k)
         picks.sort(key=lambda k: (-k["lift"], -k["share"]))      # most chance added by the read first
         steady = []
         for p in players:
