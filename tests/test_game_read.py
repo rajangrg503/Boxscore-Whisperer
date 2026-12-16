@@ -196,6 +196,7 @@ def test_player_back_from_injury_is_read_from_last_season_too(monkeypatch):
     read = gr.player_read(1, "Tobias Harris", "SAS", "CLE", day, allow_last_season=True)
     assert read and read["thin"] == 1 and read["games"] == 20
     assert "only 1 game this season (15 min)" in read["stats"]["REB"]["why"][0]
+    assert read["usual_minutes"] == 15 and read["minutes"] == 15          # his minutes since, not last season's
 
 
 def _pick(player, pid, stat, rung, price, edge, **kw):

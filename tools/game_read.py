@@ -221,6 +221,9 @@ def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None,
         thin = len(season)
         season = season + older[:THIN_FILL - len(season)]
     usual = st.mean(pc.nf(x["MIN"]) for x in season[:10])
+    if thin:                                            # back from injury: his minutes since, not last season's.
+        usual = st.mean(pc.nf(x["MIN"]) for x in season[:thin])    # Harris, 15 Dec 2026: 15 min in his first
+        # game back, 14 by the 3rd quarter of the next; reading him at last season's 33 showed +30% edges.
     minutes = (max(minutes, usual) if MINUTES_FLOOR_USUAL else minutes) if minutes else usual
     out = {"pid": pid, "player": name, "team": team, "opp": opp, "minutes": round(minutes, 1),
            "usual_minutes": round(usual, 1), "games": len(season), "stats": {}, "thin": thin}
@@ -228,7 +231,8 @@ def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None,
     thin_note = (None if thin is None else
                  f"only {thin} game{'' if thin == 1 else 's'} this season"
                  + (f" ({', '.join(map(str, now_min))} min)" if now_min else "")
-                 + f": read uses his last-season games at {usual:.0f} min, so check he's back to full minutes")
+                 + (f": read uses his last-season rates at those minutes; if he's back to full minutes the "
+                    f"read is too low" if thin else ": read uses his last-season games, so check his minutes"))
     for stat in STATS + COMBOS:
         total_min = sum(pc.nf(x["MIN"]) for x in season)
         per_min = sum(pc.value(x, stat) for x in season) / total_min if total_min else 0
@@ -343,7 +347,7 @@ def read_night(date, legs=None, game=None):
         s = slate.get(x["pid"], {})
         read = player_read(x["pid"], x["player"], x["team"], x["opp"], day, minutes=s.get("min"),
                            lift=s.get("lift"), allows=allows, kind=kind, allow_last_season=True)
-        if read and read["minutes"] >= 18:
+        if read and read["minutes"] >= (12 if read.get("thin") else 18):    # back from injury: shown at his minutes
             read["dtd"] = bool(x.get("dtd"))
             by_game.setdefault(x["game"], []).append(read)
     injuries = pb.load_injuries(date).get("teams") or {}
