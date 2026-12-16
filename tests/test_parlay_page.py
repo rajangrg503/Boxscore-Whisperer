@@ -201,3 +201,28 @@ def test_game_read_opens_with_the_most_likely_list(page):
     at = page.run()
     assert any(s.value == "Most likely to land at a fair price" for s in at.subheader)
     assert any("Nothing tonight is both likely to land" in i.value for i in at.info)   # made-up reads are all 55%
+
+
+def test_update_buttons_and_freshness_line(page, monkeypatch, tmp_path):
+    """karma, 16 Dec 2026: one button to update stats, injuries and lines, and the page says how fresh each is."""
+    import update_all as ua
+    monkeypatch.setattr(ua, "STATUS_PATH", str(tmp_path / "status.json"))
+    monkeypatch.setattr(pb, "INJ_DIR", str(tmp_path / "inj"))
+    at = page.run()
+    assert not at.exception
+    labels = [b.label for b in at.button]
+    assert "Update everything" in labels and "Lines + injuries only" in labels
+    line = next(c.value for c in at.caption if c.value.startswith("Updated:"))
+    assert "stats never" in line and "injuries never" in line
+
+
+def test_update_button_runs_the_steps_and_reports_them(page, monkeypatch, tmp_path):
+    import update_all as ua
+    monkeypatch.setattr(ua, "STATUS_PATH", str(tmp_path / "status.json"))
+    ran = []
+    monkeypatch.setattr(ua, "FUNCS", {s: (lambda s=s: (lambda **_: ran.append(s) or (True, f"{s} done")))()
+                                      for s in ua.STEPS})
+    at = page.run()
+    next(b for b in at.button if b.label == "Lines + injuries only").click().run()
+    assert ran == ["lines", "injuries"]
+    assert not at.exception

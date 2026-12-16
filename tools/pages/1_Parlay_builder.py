@@ -31,6 +31,7 @@ FEED_MODE = os.environ.get("BW_BUILDER_FEED") == "1"
 FEED = pb.load_feed() if FEED_MODE else {}
 if not FEED_MODE:
     import line_snapshot as ls  # noqa: E402  (reads Sportsbet; only possible from the Mac)
+    import update_all as ua  # noqa: E402  (the "Update everything" button and the freshness line)
 
 st.set_page_config(page_title="Parlay builder", layout="wide")
 st.markdown("""
@@ -56,6 +57,56 @@ def stamp_for(date):
 
 def source_cal():
     return FEED.get("cal", {}) if FEED_MODE else pb.load_cal()
+
+
+def _mtime(path):
+    try:
+        return int(os.path.getmtime(path))
+    except OSError:
+        return 0
+
+
+def data_version(date):
+    """Changes whenever something the read depends on changes, so the cached read is rebuilt: the injury
+    list, the stats refresh and the night's projected slate. Before 16 Dec 2026 the cache was keyed on the
+    lines file alone, so new injuries or last night's stats only showed after the next line save or an app
+    restart (karma: "something does feel off")."""
+    if FEED_MODE:
+        return FEED.get("made_at", "")
+    stats = (ua.load_status().get("stats") or {}).get("ok_at", "")
+    return (_mtime(os.path.join(pb.INJ_DIR, f"{date}.json")), stats,
+            _mtime(os.path.join(pb.ROOT, "data_cache")), _mtime(os.path.join(pb.ROOT, "journal", "slate", f"{date}.json")))
+
+
+def _ago(iso, ref=None):
+    try:
+        then = datetime.datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return None, "never"
+    hours = ((ref or ua.now()) - then).total_seconds() / 3600
+    when = f"{then:%-I:%M%p}".lower() if hours < 20 else f"{then:%a %-d %b}"
+    return hours, when
+
+
+def freshness(date, stamp):
+    """One line saying when each input was last brought in, and a warning for anything stale."""
+    status, warn, parts = ua.load_status(), [], []
+    h, when = _ago((status.get("stats") or {}).get("ok_at"))
+    parts.append(f"stats {when}")
+    if h is None or h > 26:
+        warn.append("last night's stats may not be in yet")
+    inj_path = os.path.join(pb.INJ_DIR, f"{date}.json")
+    if os.path.exists(inj_path):
+        h, when = _ago(datetime.datetime.fromtimestamp(os.path.getmtime(inj_path)).astimezone().isoformat())
+        parts.append(f"injuries {when}")
+        if date in pb.coming_nights() and h > 3:
+            warn.append(f"the injury list is {h:.0f}h old")
+    else:
+        parts.append("injuries never")
+        if date in pb.coming_nights():
+            warn.append("injuries haven't been read for this night")
+    parts.append(f"lines {stamp[:2]}:{stamp[2:4]}" if stamp else "lines never")
+    return " · ".join(parts), warn
 
 
 @st.cache_data(show_spinner="Reading the saved lines and the game…")
@@ -252,21 +303,27 @@ else:
     left, right = st.columns([2, 1])
     with right:
         st.write("")
-        if st.button("Save Sportsbet's lines now", width="stretch"):
-            try:
-                saved = ls.snapshot()
-                for night in sorted(saved):                 # who is out / day-to-day, straight from ESPN
-                    try:
-                        pb.save_injuries(night)
-                    except Exception as error:              # noqa: BLE001 -- shown, and the lines are still saved
-                        st.warning(f"Lines saved, but the injury list for {night} couldn't be read: {str(error)[:120]}")
-                st.cache_data.clear()
-                st.toast("Saved lines for " + (", ".join(sorted(saved)) or "no upcoming games"))
-                nights = sorted(pb.line_nights(), reverse=True)
-            except ls.Unreachable as error:
-                st.warning(f"Couldn't read Sportsbet's lines: {error}")
+        do_all = st.button("Update everything", type="primary", width="stretch",
+                           help="New game stats, the injury list, Sportsbet's lines, the margins and the phone "
+                                "feed: the same as `bash tools/update.sh` in Terminal. A few minutes; the stats "
+                                "are skipped when they were fetched in the last 3 hours.")
+        do_lines = st.button("Lines + injuries only", width="stretch", help="About a minute.")
+        if do_all or do_lines:
+            steps = ua.plan(quick=do_lines)
+            with st.status("Updating " + ", ".join(steps) + "…", expanded=True) as box:
+                def _show(step, ok, msg):
+                    box.write(f"{'✅' if ok else '⚠️'} **{step}**: {msg}")
+                try:
+                    results = ua.run(steps, progress=_show)
+                    bad = [k for k, (ok, _) in results.items() if not ok]
+                    box.update(label=("Updated" if not bad else "Updated, but " + ", ".join(bad) + " failed"),
+                               state="complete" if not bad else "error", expanded=bool(bad))
+                except RuntimeError as error:                # another update (Terminal or the job) is running
+                    box.update(label=str(error), state="error")
+            st.cache_data.clear()
+            nights = sorted(pb.line_nights(), reverse=True)
     if not nights:
-        st.info("No saved lines yet. Press **Save Sportsbet's lines now**.")
+        st.info("No saved lines yet. Press **Update everything**.")
         st.stop()
     # Open on the next night with games (US date), not the furthest one saved: Sportsbet lists NBA Cup knockout
     # games a week out with no player lines, and those nights sorted to the top (28 Nov 2026).
@@ -286,7 +343,12 @@ else:
     projected = pb.has_slate(date)
     saved_text = f"lines saved {stamp[:2]}:{stamp[2:4]}"
 
-fitted = (len(cal.get("fitted_on", [])), pb.VERSION)
+fitted = (len(cal.get("fitted_on", [])), pb.VERSION, data_version(date))
+if not FEED_MODE:
+    fresh_text, fresh_warn = freshness(date, stamp)
+    st.caption("Updated: " + fresh_text)
+    if fresh_warn:
+        st.warning("Heads up: " + "; ".join(fresh_warn) + ". Press **Update everything**.")
 all_legs = legs_for(date, stamp, fitted)
 PLACED = None if FEED_MODE else pb.placed_today(date)
 BET_PIDS = set() if FEED_MODE else pb.placed_players(date)
@@ -295,7 +357,7 @@ if NO_PRICES:
     # karma, 30 Nov: "can you make it show without sports line". The read never needs a price (game_read reads
     # games with no lines from the team rosters), so show the Game read on its own until Sportsbet's lines open.
     st.info("No Sportsbet lines saved for this night yet, so this is the Game read only, with no prices. "
-            "Press **Save Sportsbet's lines now** once the player props open to add prices and the other tabs.")
+            "Press **Update everything** once the player props open to add prices and the other tabs.")
 with_read = sum(1 for x in all_legs if x["kind"] == "alt" and x.get("reads_for") and not x.get("reads_against"))
 reads_only = st.checkbox(
     f"Only build from legs with a read behind them ({with_read} of them tonight)", key="pb_reads_only",
