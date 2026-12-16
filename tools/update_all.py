@@ -31,7 +31,9 @@ LOCK_PATH = os.path.join(ROOT, "journal", "_cache", "update.lock")
 LOG_PATH = os.path.join(ROOT, "logs", "update.log")
 STATS_MAX_AGE_H = 3           # refetch the recent game logs when the last fetch is older than this
 MARGINS_MAX_AGE_H = 20        # re-measure Sportsbet's margins about once a day
-STEPS = ("stats", "lines", "injuries", "margins", "suggestions", "feed", "push")
+REVIEW_MAX_AGE_H = 20         # grade the newest finished night into the last-7-nights review about once a day
+REVIEW_BUDGET_SECS = 300      # the first run can have weeks of nights to read: do the newest first, rest next time
+STEPS = ("stats", "lines", "injuries", "margins", "review", "suggestions", "feed", "push")
 
 
 def now():
@@ -131,6 +133,20 @@ def step_margins(force=False, status=None, stats_ran=False):
     return True, f"measured on {len(cal.get('fitted_on', []))} nights" + ra
 
 
+def step_review(force=False, status=None, **_):
+    """The builder's self-check (tools/weekly_review.py): what's working over the last 7 nights and the players
+    it under-read. Shown on the Scoreboard tab."""
+    age = age_hours(status or {}, "review")
+    if not force and age is not None and age < REVIEW_MAX_AGE_H:
+        return True, f"skipped: reviewed {age:.1f}h ago"
+    import weekly_review as wr
+    r = wr.review(7, REVIEW_BUDGET_SECS)
+    if not r:
+        return True, "no finished nights yet"
+    return True, (f"{len(r['nights'])} nights, {r['miss_count']} big misses"
+                  + (f"; WATCH: {r['warnings'][0]}" if r["warnings"] else ""))
+
+
 def step_suggestions(**_):
     import parlay_builder as pb
     parts = []
@@ -180,7 +196,7 @@ def step_push(status=None, force=False, **_):
 
 
 FUNCS = {"stats": step_stats, "lines": step_lines, "injuries": step_injuries, "margins": step_margins,
-         "suggestions": step_suggestions, "feed": step_feed, "push": step_push}
+         "review": step_review, "suggestions": step_suggestions, "feed": step_feed, "push": step_push}
 
 
 # ------------------------------------------------------------------ runner
@@ -209,7 +225,7 @@ class _Lock:
 
 
 def plan(quick=False, push=False):
-    steps = ["lines", "injuries"] if quick else ["stats", "lines", "injuries", "margins", "suggestions", "feed"]
+    steps = ["lines", "injuries"] if quick else ["stats", "lines", "injuries", "margins", "review", "suggestions", "feed"]
     if push:
         steps.append("feed") if "feed" not in steps else None
         steps.append("push")

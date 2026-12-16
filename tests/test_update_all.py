@@ -9,7 +9,7 @@ import update_all as ua  # noqa: E402
 
 
 def test_plan_orders_lines_before_injuries_and_push_last():
-    assert ua.plan() == ["stats", "lines", "injuries", "margins", "suggestions", "feed"]
+    assert ua.plan() == ["stats", "lines", "injuries", "margins", "review", "suggestions", "feed"]
     assert ua.plan(quick=True) == ["lines", "injuries"]
     assert ua.plan(quick=True, push=True) == ["lines", "injuries", "feed", "push"]
     assert ua.plan(push=True)[-2:] == ["feed", "push"]

@@ -245,3 +245,25 @@ def test_ra_tab_opens(page):
     at = page.run()
     assert not at.exception
     assert any("No RA line" in i.value for i in at.tabs[2].info)
+
+
+def test_scoreboard_shows_the_weekly_review(page, monkeypatch):
+    import weekly_review as wr
+    monkeypatch.setattr(wr, "load_latest", lambda path=None: None)
+    at = page.run()
+    assert any("No review yet" in i.value for i in at.info)
+    one = {"n": 30, "hit": 0.5, "ret": -0.15}
+    monkeypatch.setattr(wr, "load_latest", lambda path=None: {
+        "made": "2026-12-16T09:00+11:00", "nights": ["2026-12-08", "2026-12-14"], "all_nights": 39,
+        "window": {"REB": one, "PTS": None}, "season": {"REB": dict(one, ret=0.05), "PTS": None},
+        "warnings": ["REB: -15% over the last 7 nights against +5% overall -- it may have turned"],
+        "misses": [{"game": "AAA@BBB", "player": "Aday Mara", "stat": "REB", "actual": 15, "expected": 7.5, "hi": 10,
+                    "minutes": 34, "usual": 26, "facts": ["1 key teammate out"]}],
+        "miss_count": 1, "player_rows": 50, "by_stat": {"REB": 1},
+        "factors": [{"factor": "1 key teammate out", "in_misses": 1.0, "in_all": 0.2, "x": 5.0, "n": 1}],
+        "repeat": [{"player": "Aday Mara", "stat": "REB", "times": 2}]})
+    at = page.run()
+    assert not at.exception
+    assert any("Weekly review" in s.value for s in at.subheader)
+    assert any("may have turned" in w.value for w in at.warning)
+    assert any("Aday Mara REB (2x)" in c.value for c in at.caption)

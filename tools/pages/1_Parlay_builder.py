@@ -24,6 +24,7 @@ import streamlit as st
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 import parlay_builder as pb  # noqa: E402
+import weekly_review as wr  # noqa: E402
 
 # On the phone (the public app's /Parlay_builder page) there is no Mac and no journal/ folder: the page
 # reads data/parlay_feed.json.gz, which `bash tools/publish_builder.sh` writes and pushes from the Mac.
@@ -822,6 +823,36 @@ def score_table(rows, unit):
         hide_index=True, width="stretch")
 
 
+def review_section(r):
+    """The builder's self-check (tools/weekly_review.py), refreshed once a day by Update everything."""
+    st.subheader("Weekly review: what's working, what the builder missed")
+    if not r:
+        st.info("No review yet. 'Update everything' makes one (or run: python3 tools/weekly_review.py).")
+        return
+    st.caption(f"Made {r['made'][:16].replace('T', ' ')}: the last {len(r['nights'])} finished nights "
+               f"({r['nights'][0]} to {r['nights'][-1]}) re-read with the builder as it is now, against all "
+               f"{r['all_nights']} graded nights. Backed picks at the builder's rung, $1 each.")
+    for w in r.get("warnings") or []:
+        st.warning(w)
+    fmt = lambda x: f"{100 * x['ret']:+.0f}% ({x['n']}, {100 * x['hit']:.0f}% landed)" if x else "--"  # noqa: E731
+    st.dataframe([{"": k, "Last nights": fmt(r["window"][k]), "All nights": fmt(r["season"].get(k))}
+                  for k in r["window"]], hide_index=True, width="stretch")
+    st.markdown(f"**What the builder missed:** {r['miss_count']} big beats out of {r['player_rows']} player-stats "
+                "read (above the top of his range and well over what the read expected).")
+    if r.get("factors"):
+        st.caption("How often each thing was true for the misses, against every player read. Well above 1x is a "
+                   "wrinkle worth a backtest; a factor needs 10+ misses before it means much.")
+        st.dataframe([{"": f["factor"], "Misses": f"{100 * f['in_misses']:.0f}%", "All reads": f"{100 * f['in_all']:.0f}%",
+                       "x": f"{f['x']:.1f}x", "Times": f["n"]} for f in r["factors"]], hide_index=True, width="stretch")
+    if r.get("repeat"):
+        st.caption("Missed more than once: " + ", ".join(f"{x['player']} {x['stat']} ({x['times']}x)" for x in r["repeat"]))
+    with st.expander("Biggest beats"):
+        st.dataframe([{"Game": m["game"], "Player": m["player"], "Stat": m["stat"], "Got": m["actual"],
+                       "Read expected": m["expected"], "Read high": m["hi"], "Minutes": round(m["minutes"]),
+                       "Usual": round(m["usual"] or 0), "What was true": ", ".join(m["facts"])}
+                      for m in r["misses"]], hide_index=True, width="stretch")
+
+
 with score_tab:
     board = FEED.get("scoreboard", {}) if FEED_MODE else local_scoreboard(len(pb.line_nights()), pb.VERSION)
     st.caption("How legs carrying each read have actually done on every saved night: one X+ rung per player and "
@@ -831,3 +862,4 @@ with score_tab:
     st.caption("The builder's own suggestions, written down before the games by the publish script and graded "
                "once the night is in.")
     score_table(board.get("slips", []), "Slips")
+    review_section(FEED.get("review") if FEED_MODE else wr.load_latest())

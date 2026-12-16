@@ -599,6 +599,14 @@ def _ra_backtest_or_none():
         return None
 
 
+def _review_or_none():
+    try:
+        import weekly_review as wr
+        return wr.load_latest()
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
 def build_feed(dates=None, path=FEED_PATH):
     """Everything the phone page needs for the coming nights, in one small file: the priced legs (with each
     player's record), whether the night was projected, and the calibration. karma chose on 26 Nov 2026 to
@@ -629,7 +637,7 @@ def build_feed(dates=None, path=FEED_PATH):
                                    if k not in _FEED_DROP} for x in legs]}
     feed = {"made_at": dt.datetime.now(ZoneInfo("Australia/Sydney")).isoformat(timespec="minutes"),
             "version": VERSION, "cal": load_cal(), "nights": nights, "ra_backtest": _ra_backtest_or_none(),
-            "scoreboard": {"reads": scoreboard(), "slips": log_results()}}
+            "review": _review_or_none(), "scoreboard": {"reads": scoreboard(), "slips": log_results()}}
     with gzip.open(path, "wt", encoding="utf-8") as f:
         json.dump(feed, f, separators=(",", ":"))
     return feed
