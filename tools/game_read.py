@@ -704,9 +704,15 @@ CARD_MIN_EDGE = 0.03
 CARD_PER_GAME = 2
 CARD_LADDER_FROM = 3.0          # at this price or longer: $2 on the builder's rung + $1 one rung below
 CARD_STAT_ORDER = {"FG3M": 0, "REB": 1, "AST": 2, "PTS": 3}
+CARD_STAT_BONUS = 0.05          # rebounds and threes rank as if 5 points better: they paid in the test, but a
+                                # much bigger edge elsewhere (Murray 35+ points @6.00, +18%) still gets on.
 
 
-def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=CARD_PER_GAME, skip_pids=(), include_more=False):
+def _card_rank(k):
+    return (-(k["edge"] + (CARD_STAT_BONUS if k["stat"] in CARD_STATS else 0.0)), CARD_STAT_ORDER.get(k["stat"], 9))
+
+
+def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=None, skip_pids=(), include_more=False):
     """[card rows] for the night from read_night's output (or the feed's copy) and the priced legs.
     include_more adds the "More with a good price" list (combos and normal-night prices; untested)."""
     alts = {}
@@ -733,7 +739,11 @@ def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=CARD_PER_GAME, 
             if k.get("thin") is not None:
                 check.append(f"only {k['thin']} game(s) this season: check minutes")
             rows.append(dict(k, game=g, stake=stake, below=below, check=check))
-    rows.sort(key=lambda k: (CARD_STAT_ORDER.get(k["stat"], 9), -k["edge"]))
+    # Two picks a game on a full slate; on a small one (2 games on 15 Dec 2026, when the card showed only four
+    # threes) the cap rises so `top` can still be filled: karma, "it only shows 3s?".
+    if per_game is None:
+        per_game = max(CARD_PER_GAME, -(-top // max(1, len(reads))))
+    rows.sort(key=_card_rank)
     out, per, seen = [], {}, set()
     for k in rows:
         if k["pid"] in seen or per.get(k["game"], 0) >= per_game:
@@ -741,8 +751,8 @@ def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=CARD_PER_GAME, 
         seen.add(k["pid"])
         per[k["game"]] = per.get(k["game"], 0) + 1
         out.append(k)
-    # the order on the card: best edge first within the agreed stat priority, then cut to `top`
-    return sorted(out, key=lambda k: (CARD_STAT_ORDER.get(k["stat"], 9), -k["edge"]))[:top]
+    # the order on the card: best edge first, rebounds and threes given a 5-point head start; cut to `top`
+    return sorted(out, key=_card_rank)[:top]
 
 
 RA_MIN_MIN, RA_PRICES = 24, (1.6, 2.8)

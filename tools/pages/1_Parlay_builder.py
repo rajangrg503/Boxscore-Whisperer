@@ -463,9 +463,10 @@ if not NO_PRICES:
 
     with card_tab:
         st.caption("The builder's picks, with the rules we settled on applied for you: backed picks only, the "
-                   "builder's rung (or one below on a ladder), never above; rebounds and threes first, because those "
+                   "builder's rung (or one below on a ladder), never above; best edge first, with rebounds and threes given a "
+                   "head start because those "
                    "paid in the 1-29 Nov test (rebounds +10%, threes +17%) while points lost at every rung; nothing "
-                   "under 1.40; one pick a player, two a game. Read the 'Check' column before you bet.")
+                   "under 1.40; one pick a player, two a game (more on a small slate). Read the 'Check' column before you bet.")
         cols = st.columns([2, 1])
         with cols[0]:
             add_pa = st.checkbox("Also show points and assists (they lost money in the test)", value=False,
@@ -538,6 +539,18 @@ with read_tab:
                   "This season": f"{pct(x.get('hr_season'))} of {x.get('n_season') or 0}", "Last 8": pct(x.get("hr_l8")),
                   "v them": (f"{x.get('h2h_hits')} of {x.get('h2h_n')}" if x.get("h2h_n") else "--")} for x in likely],
                 hide_index=True, width="stretch")
+            doubles = pb.best_doubles(likely)
+            if doubles:
+                st.markdown("**Best doubles from this list**")
+                st.caption("Several of these in one multi usually miss by one leg: with 60-65% legs, 3+ legs miss "
+                           "by exactly one more often than they cash. Play the list as singles, or pair two of them. "
+                           "These pairs are from different games, no threes, ranked by what $1 returns on average if "
+                           "the read's chances are right.")
+                st.dataframe(
+                    [{"Double": f"{pb.leg_label(a)}  +  {pb.leg_label(b)}", "Price": f"{price:.2f}",
+                      "Both land (read)": pct(chance), "Price implies": pct(1 / price),
+                      "Return per $1": f"{100 * ret:+.0f}%"} for a, b, price, chance, ret in doubles],
+                    hide_index=True, width="stretch")
         else:
             st.info("Nothing tonight is both likely to land and fairly priced.")
         read_game = st.selectbox("Game", sorted(reads_by_game), key="pb_read_game")

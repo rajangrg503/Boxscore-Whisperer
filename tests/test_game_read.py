@@ -215,14 +215,14 @@ def test_tonights_card_applies_our_rules():
         _pick("Third", 6, "REB", 8, 2.5, 0.05)]},           # a third pick in the game
         "CCC@DDD": {"picks": [_pick("Back", 7, "FG3M", 3, 3.0, 0.04, thin=1, dtd=True)]}}
     legs = [dict(kind="alt", pid=1, stat="FG3M", th=3, price=2.1), dict(kind="alt", pid=1, stat="FG3M", th=4, price=4.0)]
-    card = gr.tonight_card(reads, legs)
+    card = gr.tonight_card(reads, legs, per_game=2)
     names = [k["player"] for k in card]
-    assert names == ["Shooter", "Back", "Big"]              # threes first, best edge first; 2 per game (no "Third")
+    assert names == ["Shooter", "Big", "Back"]              # best edge first; 2 per game (no "Third")
     assert card[0]["stake"] == "$2 on 4+ @4.00, $1 on 3+ @2.10"
-    assert card[2]["stake"] == "$3 on 10+ @2.20"
-    assert "check he plays" in card[1]["check"][0] and "check minutes" in card[1]["check"][1]
+    assert card[1]["stake"] == "$3 on 10+ @2.20"
+    assert "check he plays" in card[2]["check"][0] and "check minutes" in card[2]["check"][1]
     assert [k["player"] for k in gr.tonight_card(reads, legs, stats=("PTS",))] == ["Scorer"]
-    assert gr.tonight_card(reads, legs, skip_pids={1, 7, 2}) and [k["player"] for k in gr.tonight_card(reads, legs, skip_pids={1, 7, 2})] == ["Third"]
+    assert gr.tonight_card(reads, legs, per_game=2, skip_pids={1, 7, 2}) and [k["player"] for k in gr.tonight_card(reads, legs, per_game=2, skip_pids={1, 7, 2})] == ["Third"]
 
 
 def test_ra_screen_needs_both_season_and_last_8_above_the_price():
@@ -247,3 +247,11 @@ def test_card_can_take_the_more_list():
                                                dict(_pick("Braun", 8, "PRA", 25, 4.2, 0.07), more=True)]}}
     assert gr.tonight_card(reads, []) == []
     assert [k["player"] for k in gr.tonight_card(reads, [], include_more=True)] == ["Murray", "Braun"]
+
+
+
+def test_small_slate_lifts_the_per_game_cap():
+    import game_read as gr
+    reads = {"G1": {"picks": [_pick(f"P{i}", i, "FG3M", 3, 3.0, 0.1 - i / 100) for i in range(5)]},
+             "G2": {"picks": [_pick(f"Q{i}", 10 + i, "REB", 8, 2.5, 0.05) for i in range(5)]}}
+    assert len(gr.tonight_card(reads, [], top=8)) == 8                       # 4 a game on a 2-game night

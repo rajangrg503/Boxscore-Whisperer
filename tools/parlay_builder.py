@@ -250,6 +250,23 @@ def likely_to_land(legs, placed=None, bet_pids=(), lo=1.25, hi=2.2, min_read=0.6
     return sorted(best.values(), key=lambda x: -x["read"])[:top]
 
 
+def best_doubles(likely, top=3):
+    """The 2-leg multis to make from the 'most likely to land' list (karma, 16 Dec 2026: 'most likely to land
+    has been missing by one leg each time' ... 'but which 2 legs to choose?'). Two legs from different games
+    (so one game going wrong can't sink both), no threes (straights only), ranked by what $1 returns on
+    average if our read's chances are right: read_a * read_b * price_a * price_b. Returns
+    [(leg_a, leg_b, price, chance, ret)]."""
+    pool = [x for x in likely if x["stat"] != "FG3M"]
+    out = []
+    for i, a in enumerate(pool):
+        for b in pool[i + 1:]:
+            if a["game"] == b["game"]:
+                continue
+            chance, price = a["read"] * b["read"], a["price"] * b["price"]
+            out.append((a, b, round(price, 2), chance, chance * price - 1))
+    return sorted(out, key=lambda t: -t[4])[:top]
+
+
 def rule_warnings(legs, placed=None, kind="cash"):
     """karma's standing rules, checked on any slip: what Claude would say before it goes on. `placed` is
     placed_today(); None skips the per-game and multis-per-day checks (not possible on the phone)."""

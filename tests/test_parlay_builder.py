@@ -330,3 +330,15 @@ def test_team_outs_counts_per_game_and_team():
     legs = [{"game": "ORL@DET", "team": "DET", "outs": 5}, {"game": "ORL@DET", "team": "ORL", "outs": None},
             {"game": "ORL@DET", "team": None, "outs": 2}, {"game": "LAL@MEM", "team": "MEM", "outs": 5}]
     assert pb.team_outs(legs) == {"ORL@DET": {"DET": 5, "ORL": 0}, "LAL@MEM": {"MEM": 5}}
+
+
+
+def test_best_doubles_pair_different_games_without_threes():
+    mk = lambda name, game, stat, read, price: dict(player=name, game=game, stat=stat, read=read, price=price,  # noqa: E731
+                                                    kind="alt", th=4)
+    likely = [mk("A", "G1", "REB", 0.70, 1.6), mk("B", "G1", "AST", 0.68, 1.7), mk("C", "G2", "RA", 0.62, 1.9),
+              mk("D", "G3", "FG3M", 0.75, 1.8)]
+    out = pb.best_doubles(likely)
+    pairs = [(a["player"], b["player"]) for a, b, *_ in out]
+    assert ("A", "B") not in pairs and all("D" not in p for p in pairs)
+    assert pairs[0] == ("B", "C") and out[0][2] == round(1.7 * 1.9, 2)
