@@ -238,3 +238,11 @@ def test_range_is_low_mid_high():
     import game_read as gr
     assert gr._range(list(range(11))) == [2, 5, 8]
     assert gr._range([]) is None
+
+
+def test_card_can_take_the_more_list():
+    import game_read as gr
+    reads = {"AAA@BBB": {"picks": [], "more": [dict(_pick("Murray", 9, "PTS", 35, 6.0, 0.18), more=True),
+                                               dict(_pick("Braun", 8, "PRA", 25, 4.2, 0.07), more=True)]}}
+    assert gr.tonight_card(reads, []) == []
+    assert [k["player"] for k in gr.tonight_card(reads, [], include_more=True)] == ["Murray", "Braun"]

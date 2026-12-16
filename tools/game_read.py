@@ -57,6 +57,7 @@ SAFE, UPSIDE = 0.80, 0.25
 # Only a stat he produces in real volume is a pick: a 15% lift on 1.3 assists is a fifth of an assist
 # (26 Nov 2026: Ryan Dunn 2+ assists topped DAL@PHX). Floors on the read's expectation.
 VOLUME = {"PTS": 10, "REB": 4, "AST": 3, "FG3M": 1.5, "PA": 15}
+MORE_VOLUME = {"PR": 15, "PA": 15, "RA": 8, "PRA": 20}     # combos for the "more" list (karma, 16 Dec 2026)
 # Pass-first drivers (karma; NBA Drives: they pass on half or more of their drives): some nights they score,
 # some they set up, so their pick is points + assists, never points or assists alone (27 Nov: Davion 12 pts /
 # 9 ast missed 15+ points but landed 20+ PA; Nembhard scored instead of passing).
@@ -345,8 +346,26 @@ def read_night(date, legs=None, game=None):
         if read and read["minutes"] >= 18:
             read["dtd"] = bool(x.get("dtd"))
             by_game.setdefault(x["game"], []).append(read)
-    # Games Sportsbet has no player lines for yet are still read, from the rosters: the read never needs a price.
     injuries = pb.load_injuries(date).get("teams") or {}
+    # Players on a priced game whom Sportsbet hasn't priced (Cam Johnson, 15 Dec 2026): listed by name so a
+    # missing market is noticed -- it often means late injury news. Not read into the picks.
+    unpriced = {}
+    priced_games = set(by_game)
+    for g in priced_games:
+        away, home = g.split("@")
+        for team, opp in ((away, home), (home, away)):
+            listed = injuries.get(team, {})
+            out_ids = {e.get("pid") for e in listed.get("out", [])}
+            for name, pid in _roster(team):
+                if pid in seen or pid in out_ids:
+                    continue
+                read = player_read(pid, name, team, opp, day, allows=allows, kind=kind)
+                if read and read["usual_minutes"] >= 18:
+                    st_ = read["stats"]
+                    unpriced.setdefault(g, []).append(
+                        {"player": name, "team": team, "minutes": read["usual_minutes"],
+                         **{k: st_[k]["expected"] for k in ("PTS", "REB", "AST", "FG3M") if k in st_}})
+    # Games Sportsbet has no player lines for yet are still read, from the rosters: the read never needs a price.
     for g in pb.night_games(date):
         if g in by_game or (game and g != game):
             continue
@@ -388,6 +407,34 @@ def read_night(date, legs=None, game=None):
         for k in picks:                                 # the read against the price, after the backtest's correction
             k["edge"] = (round(calibrated(k["share"]) - 1 / k["price"], 3) if k.get("price") else None)
             k["backed"] = backed(k["edge"])
+        # "More with a good price" (karma, 16 Dec 2026: "no jamal murray ... no castle pts or pra?"): backed
+        # upside rungs the main list leaves out -- combos (PR, PA, RA, PRA), and rungs where the read adds little
+        # but his ordinary night still beats the price. Kept apart from "picks": not in the backtests yet.
+        have = {(k["pid"], k["stat"], k["rung"]) for k in picks}
+        more = []
+        for p in players:
+            for stat, s_ in p["stats"].items():
+                rung, share = s_.get("upside"), s_.get("upside_share")
+                if (rung is None or (p["pid"], stat, rung) in have
+                        or s_["expected"] < {**VOLUME, **MORE_VOLUME}.get(stat, 0)):
+                    continue
+                pr = price.get((p["pid"], stat, float(rung))) or price.get((p["pid"], stat, rung))
+                if not pr:
+                    continue
+                edge = round(calibrated(share) - 1 / pr, 3)
+                if edge < COIN_FLIP:
+                    continue
+                lift = s_.get("upside_lift") or 0.0
+                note = ("a combo: not in the backtests yet" if stat in COMBOS else
+                        "his normal night already beats the price (the read adds little)")
+                more.append({"kind": "upside", "player": p["player"], "pid": p["pid"], "team": p["team"],
+                             "stat": stat, "rung": rung, "share": share, "mult": s_["mult"],
+                             "expected": s_["expected"], "why": [note] + list(s_["why"]), "dtd": p["dtd"],
+                             "season": (s_.get("upside_record") or {}).get("season", "--"),
+                             "v_opp": (s_.get("upside_record") or {}).get("v_opp", "--"), "lift": lift,
+                             "range": s_.get("range"), "thin": p.get("thin"), "price": pr, "edge": edge,
+                             "backed": backed(edge), "more": True})
+        more.sort(key=lambda k: -k["edge"])
         picks.sort(key=lambda k: (-k["lift"], -k["share"]))      # most chance added by the read first
         steady = []
         for p in players:
@@ -421,7 +468,7 @@ def read_night(date, legs=None, game=None):
         if "DEN" in (away, home):
             shape = list(shape) + [DEN_NOTE]
         out[g] = {"shape": shape, "players": sorted(players, key=lambda p: -p["minutes"]), "picks": picks,
-                  "steady": steady, "vthem": vthem}
+                  "steady": steady, "vthem": vthem, "more": more, "unpriced": unpriced.get(g, [])}
     return out
 
 
@@ -655,16 +702,18 @@ CARD_LADDER_FROM = 3.0          # at this price or longer: $2 on the builder's r
 CARD_STAT_ORDER = {"FG3M": 0, "REB": 1, "AST": 2, "PTS": 3}
 
 
-def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=CARD_PER_GAME, skip_pids=()):
-    """[card rows] for the night from read_night's output (or the feed's copy) and the priced legs."""
+def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=CARD_PER_GAME, skip_pids=(), include_more=False):
+    """[card rows] for the night from read_night's output (or the feed's copy) and the priced legs.
+    include_more adds the "More with a good price" list (combos and normal-night prices; untested)."""
     alts = {}
     for x in legs:
         if x.get("kind") == "alt" and x.get("price"):
             alts.setdefault((x["pid"], x["stat"]), []).append((float(x["th"]), float(x["price"])))
     rows = []
     for g, r in reads.items():
-        for k in r.get("picks") or []:
-            if (k["kind"] != "upside" or k["stat"] not in stats or not k.get("price") or k.get("edge") is None
+        for k in (r.get("picks") or []) + ((r.get("more") or []) if include_more else []):
+            if (k["kind"] != "upside" or (k["stat"] not in stats and not k.get("more"))
+                    or not k.get("price") or k.get("edge") is None
                     or k["edge"] < CARD_MIN_EDGE or k["price"] < CARD_MIN_PRICE or k.get("pid") in skip_pids):
                 continue
             ladder = sorted(alts.get((k["pid"], k["stat"]), []))

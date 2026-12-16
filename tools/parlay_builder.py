@@ -599,6 +599,7 @@ def build_feed(dates=None, path=FEED_PATH):
                 gr.annotate_legs(legs, night)          # every leg carries the read's chance and read v price
                 sgm = gr.game_sgm(night, legs)
                 read = {g: {"shape": r["shape"], "picks": r["picks"], "steady": r.get("steady", []), "vthem": r.get("vthem", []),
+                     "more": r.get("more", []), "unpriced": r.get("unpriced", []),
                             "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                                      for q in r.get("players", [])},
                             "outs": team_outs(legs).get(g, {}),

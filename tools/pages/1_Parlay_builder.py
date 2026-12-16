@@ -122,6 +122,7 @@ def night_data(date, stamp, fitted):
     gr.annotate_legs(raw, night)
     sgm = gr.game_sgm(night, raw)
     return raw, {g: {"shape": r["shape"], "picks": r["picks"], "steady": r.get("steady", []), "vthem": r.get("vthem", []),
+                     "more": r.get("more", []), "unpriced": r.get("unpriced", []),
                      "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                               for q in r.get("players", [])},
                      "outs": pb.team_outs(raw).get(g, {}),
@@ -469,17 +470,20 @@ if not NO_PRICES:
         with cols[0]:
             add_pa = st.checkbox("Also show points and assists (they lost money in the test)", value=False,
                                  key="pb_card_pa")
+            add_more = st.checkbox("Also combos and normal-night prices (from 'More with a good price'; untested)",
+                                   value=False, key="pb_card_more")
         with cols[1]:
             card_top = st.number_input("How many", 3, 20, 8, key="pb_card_top")
         reads_now = game_reads(date, stamp, fitted)
         card = _gr.tonight_card(reads_now, all_legs, stats=("REB", "FG3M", "AST", "PTS") if add_pa else ("REB", "FG3M"),
-                                top=int(card_top), skip_pids=BET_PIDS)
+                                top=int(card_top), skip_pids=BET_PIDS, include_more=add_more)
         if not card:
             st.info("Nothing on tonight's card yet: no backed rebound or threes pick at 1.40 or longer. "
                     "Press Update everything closer to tip, or tick points and assists.")
         else:
             st.dataframe(
-                [{"Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}", "Game": k["game"],
+                [{"Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (more)" if k.get("more") else ""),
+                  "Game": k["game"],
                   "Price": f"{k['price']:.2f}", "Price implies": pct(1 / k["price"]), "Read says": pct(k["share"]),
                   "Read v price": f"{100 * k['edge']:+.0f}% chance",
                   "Range (low · mid · high)": range_text(k.get("range")), "This season": k.get("season", "--"),
@@ -576,6 +580,17 @@ with read_tab:
                    "-30% with 0-2 out; threes +37% v -30%; rebounds paid either way (+14% and +10%); points 0% v -17%. "
                    "And the rung above the builder's lost 21% a dollar, so the builder's rung is the one.")
         read_table([k for k in r["picks"] if k["kind"] == "upside"], r.get("outs"))
+        if r.get("more"):
+            st.subheader("More with a good price")
+            st.caption("karma, 16 Dec: 'no jamal murray ... no castle pts or pra?'. Backed rungs the list above leaves "
+                       "out: combos (points + rebounds + assists and the rest), and players whose ordinary night "
+                       "already beats the price even though the matchup adds little. Not in the backtests yet, so "
+                       "they're kept apart; the reason is the first thing in 'Why'.")
+            read_table(r["more"], r.get("outs"))
+        if r.get("unpriced"):
+            st.caption("**No Sportsbet lines for:** " + ";  ".join(
+                f"{u['player']} ({u['team']}, usually {u['minutes']:.0f} min, about {u.get('PTS', 0):.0f} pts)"
+                for u in r["unpriced"]) + ". A missing market often means injury news: check before tip.")
         st.subheader("Floors")
         st.caption("Safe picks: the highest rung he clears in 80%+ of his games as read.")
         read_table([k for k in r["picks"] if k["kind"] == "safe"], r.get("outs"))
