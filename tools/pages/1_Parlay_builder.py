@@ -192,6 +192,11 @@ PLACED = None          # set once the night is chosen: bets already placed (Jour
 COIN_FLIP = 0.03          # within 3 points of the price either way: too close to call (game_read.COIN_FLIP)
 
 
+def range_text(r):
+    """His low / middle / high night as read (20th / 50th / 80th percentile of his games)."""
+    return "--" if not r else " · ".join(f"{v:g}" for v in r)
+
+
 def backed_text(edge):
     """karma (27 Nov): 'i dont know how read which one is backed'. Say it plainly."""
     if edge is None:
@@ -400,9 +405,9 @@ with st.expander("How to read the numbers"):
 if NO_PRICES:
     read_tab = st.tabs(["Game read"])[0]
 else:
-    read_tab, threes_tab, check_tab, ladder_tab, long_tab, sgm_tab, big_tab, bonus_tab, score_tab = st.tabs(
-        ["Game read", "Threes v them", "Check a slip", "Ladder", "Longshot", "Same-game multi", "Big ticket",
-         "Bonus bet", "Scoreboard"])
+    card_tab, read_tab, ra_tab, threes_tab, check_tab, ladder_tab, long_tab, sgm_tab, big_tab, bonus_tab, score_tab = st.tabs(
+        ["Tonight's card", "Game read", "RA", "Threes v them", "Check a slip", "Ladder", "Longshot", "Same-game multi",
+         "Big ticket", "Bonus bet", "Scoreboard"])
 
 
 @st.cache_data(show_spinner="Reading the games…")
@@ -443,6 +448,7 @@ def read_table(picks, outs=None):
           "Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (day-to-day)" if k.get("dtd") else "")
                   + ("  (already bet on him)" if k.get("pid") in BET_PIDS else ""),
           "Read says": pct(k["share"]), "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],
+          "Range (low · mid · high)": range_text(k.get("range")),
           "This season": k.get("season", "--"), "v them": k.get("v_opp", "--"),
           "Team out": (str(outs[k["team"]]) if k.get("team") in outs else "--"),
           "Why": "  ·  ".join(k["why"]) or "his season, no adjustment",
@@ -450,6 +456,58 @@ def read_table(picks, outs=None):
           "Sportsbet": (f"{k['price']:.2f}" if k.get("price") else "--")} for k in picks],
         hide_index=True, width="stretch")
 
+
+if not NO_PRICES:
+    import game_read as _gr
+
+    with card_tab:
+        st.caption("The builder's picks, with the rules we settled on applied for you: backed picks only, the "
+                   "builder's rung (or one below on a ladder), never above; rebounds and threes first, because those "
+                   "paid in the 1-29 Nov test (rebounds +10%, threes +17%) while points lost at every rung; nothing "
+                   "under 1.40; one pick a player, two a game. Read the 'Check' column before you bet.")
+        cols = st.columns([2, 1])
+        with cols[0]:
+            add_pa = st.checkbox("Also show points and assists (they lost money in the test)", value=False,
+                                 key="pb_card_pa")
+        with cols[1]:
+            card_top = st.number_input("How many", 3, 20, 8, key="pb_card_top")
+        reads_now = game_reads(date, stamp, fitted)
+        card = _gr.tonight_card(reads_now, all_legs, stats=("REB", "FG3M", "AST", "PTS") if add_pa else ("REB", "FG3M"),
+                                top=int(card_top), skip_pids=BET_PIDS)
+        if not card:
+            st.info("Nothing on tonight's card yet: no backed rebound or threes pick at 1.40 or longer. "
+                    "Press Update everything closer to tip, or tick points and assists.")
+        else:
+            st.dataframe(
+                [{"Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}", "Game": k["game"],
+                  "Price": f"{k['price']:.2f}", "Price implies": pct(1 / k["price"]), "Read says": pct(k["share"]),
+                  "Read v price": f"{100 * k['edge']:+.0f}% chance",
+                  "Range (low · mid · high)": range_text(k.get("range")), "This season": k.get("season", "--"),
+                  "Stake": k["stake"], "Check": "  ·  ".join(k["check"]) or "lineup 20 min before tip",
+                  "Why": "  ·  ".join(k["why"]) or "his season, no adjustment"} for k in card],
+                hide_index=True, width="stretch")
+            st.caption("Players you've already bet tonight are left off. Stars are fine when the read backs them; "
+                       "the read only ever suggests overs.")
+
+    with ra_tab:
+        bt = (FEED.get("ra_backtest") if FEED_MODE else _gr.load_ra_backtest())
+        st.caption("Rebounds + assists, main line only: players who beat tonight's price both this season and over "
+                   "their last 8, 24+ minutes, prices 1.60-2.80, best gap first."
+                   + (f" Backtest of the top {bt['top']} a night: {bt['picks']} picks over {bt['nights']} nights landed "
+                      f"{100 * bt['hit']:.0f}%, returning {100 * bt['ret']:+.0f}% per $1 (updated {bt['made']})."
+                      if bt and bt.get("picks") else " (Backtest not run yet: Update everything runs it.)")
+                   + " ✅ = the builder also backs his rebounds or assists.")
+        ra = _gr.ra_screen(all_legs, game_reads(date, stamp, fitted))
+        if not ra:
+            st.info("No RA line beats its price tonight on both counts.")
+        else:
+            st.dataframe(
+                [{"#": i + 1, "Pick": f"{'✅ ' if b else ''}{x['player']} RA over {x['th']:g}", "Game": x["game"],
+                  "Price": f"{x['price']:.2f}", "Price implies": pct(1 / x["price"]),
+                  "This season": pct(x["hr_season"]), "Last 8": pct(x["hr_l8"]), "Beats price by": f"{100 * g:+.0f}%",
+                  "Builder": ", ".join(b) or "--"} for i, (g, x, b) in enumerate(ra[:12])],
+                hide_index=True, width="stretch")
+            st.caption(f"The backtest counted the top {_gr.RA_TOP}; below that the edge fades.")
 
 with read_tab:
     reads_by_game = game_reads(date, stamp, fitted)

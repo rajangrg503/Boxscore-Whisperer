@@ -125,7 +125,10 @@ def step_margins(force=False, status=None, stats_ran=False):
     if not (force or stats_ran) and age is not None and age < MARGINS_MAX_AGE_H:
         return True, f"skipped: measured {age:.1f}h ago"
     cal = pb.calibrate(verbose=False)
-    return True, f"measured on {len(cal.get('fitted_on', []))} nights"
+    import game_read as gr
+    bt = gr.ra_backtest()                      # the RA tab's track record, on the same finished nights
+    ra = (f"; RA top {bt['top']}: {100 * bt['hit']:.0f}% landed, {100 * bt['ret']:+.0f}%" if bt.get("picks") else "")
+    return True, f"measured on {len(cal.get('fitted_on', []))} nights" + ra
 
 
 def step_suggestions(**_):

@@ -196,3 +196,45 @@ def test_player_back_from_injury_is_read_from_last_season_too(monkeypatch):
     read = gr.player_read(1, "Tobias Harris", "SAS", "CLE", day, allow_last_season=True)
     assert read and read["thin"] == 1 and read["games"] == 20
     assert "only 1 game this season (15 min)" in read["stats"]["REB"]["why"][0]
+
+
+def _pick(player, pid, stat, rung, price, edge, **kw):
+    return dict(kind="upside", player=player, pid=pid, team="AAA", stat=stat, rung=rung, price=price, edge=edge,
+                share=0.4, why=[], season="5 of 12", range=[1, 3, 5], **kw)
+
+
+def test_tonights_card_applies_our_rules():
+    import game_read as gr
+    reads = {"AAA@BBB": {"picks": [
+        _pick("Shooter", 1, "FG3M", 4, 4.0, 0.10),
+        _pick("Big", 2, "REB", 10, 2.2, 0.06),
+        _pick("Scorer", 3, "PTS", 25, 3.0, 0.20),          # points: off by default
+        _pick("Short", 4, "REB", 6, 1.30, 0.20),           # under 1.40
+        _pick("Shy", 5, "FG3M", 2, 2.0, 0.01),             # not backed
+        _pick("Third", 6, "REB", 8, 2.5, 0.05)]},           # a third pick in the game
+        "CCC@DDD": {"picks": [_pick("Back", 7, "FG3M", 3, 3.0, 0.04, thin=1, dtd=True)]}}
+    legs = [dict(kind="alt", pid=1, stat="FG3M", th=3, price=2.1), dict(kind="alt", pid=1, stat="FG3M", th=4, price=4.0)]
+    card = gr.tonight_card(reads, legs)
+    names = [k["player"] for k in card]
+    assert names == ["Shooter", "Back", "Big"]              # threes first, best edge first; 2 per game (no "Third")
+    assert card[0]["stake"] == "$2 on 4+ @4.00, $1 on 3+ @2.10"
+    assert card[2]["stake"] == "$3 on 10+ @2.20"
+    assert "check he plays" in card[1]["check"][0] and "check minutes" in card[1]["check"][1]
+    assert [k["player"] for k in gr.tonight_card(reads, legs, stats=("PTS",))] == ["Scorer"]
+    assert gr.tonight_card(reads, legs, skip_pids={1, 7, 2}) and [k["player"] for k in gr.tonight_card(reads, legs, skip_pids={1, 7, 2})] == ["Third"]
+
+
+def test_ra_screen_needs_both_season_and_last_8_above_the_price():
+    import game_read as gr
+    legs = [dict(stat="RA", kind="over", pid=1, player="A", th=8.5, price=1.9, hr_season=0.65, hr_l8=0.75, min_l10=30),
+            dict(stat="RA", kind="over", pid=2, player="B", th=8.5, price=1.9, hr_season=0.65, hr_l8=0.40, min_l10=30),
+            dict(stat="RA", kind="over", pid=3, player="C", th=8.5, price=1.9, hr_season=0.70, hr_l8=0.70, min_l10=18)]
+    reads = {"g": {"picks": [_pick("A", 1, "AST", 6, 3.0, 0.08)]}}
+    out = gr.ra_screen(legs, reads)
+    assert [x["player"] for _, x, _ in out] == ["A"] and out[0][2] == ["6+ assists +8%"]
+
+
+def test_range_is_low_mid_high():
+    import game_read as gr
+    assert gr._range(list(range(11))) == [2, 5, 8]
+    assert gr._range([]) is None

@@ -61,8 +61,8 @@ def test_page_opens_and_builds_every_tab(page):
     at = page.run()
     assert not at.exception
     assert at.title[0].value == "Parlay builder"
-    assert [t.label for t in at.tabs] == ["Game read", "Threes v them", "Check a slip", "Ladder", "Longshot", "Same-game multi", "Big ticket",
-                                          "Bonus bet", "Scoreboard"]
+    assert [t.label for t in at.tabs] == ["Tonight's card", "Game read", "RA", "Threes v them", "Check a slip", "Ladder",
+                                          "Longshot", "Same-game multi", "Big ticket", "Bonus bet", "Scoreboard"]
     assert len(at.dataframe) >= 5                       # built slips are on the page
     assert any("expected return" in m.value for m in at.markdown)
     assert any("bonus bet comes back as" in m.value for m in at.markdown)
@@ -170,7 +170,8 @@ def test_only_legs_with_a_read_filters_the_built_slips(page):
 
 def test_game_read_tab_shows_our_picks_with_the_price_last(page):
     at = page.run()
-    table = next(d.value for d in at.dataframe if "Pick" in d.value.columns)
+    at.checkbox(key="pb_read_hide_short_off").check().run()                   # hide what the price is too short for
+    table = next(d.value for d in at.dataframe if "Read adds" in d.value.columns)
     assert table["Pick"].tolist() == ["P0AAA0 20+ points"] and table["Read adds"].tolist() == ["+12% chance"]
     assert table["Read v price"].tolist() == ["+5% chance"]                                  # the too-short pick is hidden
     assert list(table.columns)[-1] == "Sportsbet" and table["Sportsbet"].tolist() == ["2.00"]
@@ -179,9 +180,9 @@ def test_game_read_tab_shows_our_picks_with_the_price_last(page):
 
 
 def test_picks_the_price_is_too_short_for_can_be_shown(page):
+    """Shown by default since 29 Nov (karma wanted every pick on screen); the box hides them."""
     at = page.run()
-    at.checkbox(key="pb_read_hide_short").uncheck().run()
-    table = next(d.value for d in at.dataframe if "Pick" in d.value.columns)
+    table = next(d.value for d in at.dataframe if "Read adds" in d.value.columns)
     assert table["Pick"].tolist() == ["P0AAA0 20+ points", "P0AAA2 6+ assists"]
     assert table["Read v price"].tolist() == ["+5% chance", "-20% chance"]
 
@@ -226,3 +227,21 @@ def test_update_button_runs_the_steps_and_reports_them(page, monkeypatch, tmp_pa
     next(b for b in at.button if b.label == "Lines + injuries only").click().run()
     assert ran == ["lines", "injuries"]
     assert not at.exception
+
+
+def test_tonights_card_keeps_to_rebounds_and_threes_unless_asked(page):
+    """karma, 16 Dec 2026: a card that applies our rules, so he can choose without Claude."""
+    at = page.run()
+    card = at.tabs[0]
+    assert any("Nothing on tonight's card" in i.value for i in card.info)     # the only backed pick is points
+    next(c for c in at.checkbox if c.key == "pb_card_pa").check().run()
+    assert not at.exception
+    rows = at.tabs[0].dataframe[0].value
+    assert list(rows["Pick"]) == ["P0AAA0 20+ points"]                        # the AST pick isn't backed (-20%)
+    assert rows["Stake"].iloc[0].startswith("$3 on 20+")
+
+
+def test_ra_tab_opens(page):
+    at = page.run()
+    assert not at.exception
+    assert any("No RA line" in i.value for i in at.tabs[2].info)

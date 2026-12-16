@@ -84,7 +84,7 @@ def test_rules_keep_out_dtd_threes_bench_and_luka_35():
     assert not pb.eligible(leg("A One", "FG3M", 3), "sgm") and pb.eligible(leg("A One", "FG3M", 3), "single")
     assert not pb.eligible(leg("A One", min_l10=24.0), "sgm") and pb.eligible(leg("A One", "REB", 8, min_l10=24.0), "sgm")
     assert not pb.eligible(leg("A One", min_l10=15.0), "single")
-    assert not pb.eligible(leg("Luka Dončić", "PTS", 35), "single") and pb.eligible(leg("Luka Dončić", "PTS", 30), "single")
+    assert pb.eligible(leg("Luka Dončić", "PTS", 35), "single")             # Luka rule retired 16 Dec 2026
     assert not pb.eligible(leg("A One", kind="under"), "multi")
 
 
@@ -263,7 +263,7 @@ def test_rule_warnings_say_what_claude_would_say_before_a_slip_goes_on():
     w = " | ".join(pb.rule_warnings(slip, placed))
     assert "Threes are straights only" in w and "A One FG3M 3+" in w
     assert "CCC@DDD already has 3 slips" in w and "GGG@HHH" not in w.split("day-to-day")[1]
-    assert "Luka: no 35+" in w and "D Four is day-to-day" in w
+    assert "Luka" not in w and "D Four is day-to-day" in w
     assert "3 multis already placed" in w
     assert pb.rule_warnings([_leg("A One", "FG3M", 3)], ({}, 3)) == []          # a threes straight is fine
     assert not any("multis" in x for x in pb.rule_warnings(slip, placed, kind="bonus"))

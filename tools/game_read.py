@@ -33,6 +33,7 @@ the builder's log before the games so this read gets its own record.
 import argparse
 import collections
 import datetime as dt
+import json
 import math
 import os
 import statistics as st
@@ -189,6 +190,14 @@ def opponent_allows(season):
     return {stat: oa.allows_all(stat, L=logs, kind_fn=kind) for stat in STATS + COMBOS}, kind
 
 
+def _range(values):
+    v = sorted(values)
+    if not v:
+        return None
+    at = lambda q: v[min(len(v) - 1, int(round(q * (len(v) - 1))))]  # noqa: E731
+    return [round(at(0.2), 1), round(at(0.5), 1), round(at(0.8), 1)]
+
+
 THIN_SEASON = 5          # fewer games than this this season: the read needs help from last season
 THIN_FILL = 20           # ... and is topped up to this many games with his most recent ones from last season
 
@@ -280,6 +289,9 @@ def player_read(pid, name, team, opp, day, minutes=None, lift=None, allows=None,
                               "safe": safe, "safe_share": round(share(safe), 2) if safe else None,
                               "upside": upside, "upside_share": round(share(upside), 2) if upside else None,
                               "best": round(max(games), 0),
+                              # low / middle / high of his games as read (20th, 50th, 80th percentile): how far over
+                              # a line he usually lands (karma, 16 Dec 2026, after Wes Wins' model ranges)
+                              "range": _range(games),
                               "season_raw": round(st.mean(raw), 2) if raw else 0.0,
                               "last10": [round(v, 1) for v in raw[:10]],      # newest first, untouched by the read
                               "v_vals": [round(v, 1) for v in versus],         # every game v them, newest first
@@ -370,7 +382,7 @@ def read_night(date, legs=None, game=None):
                     picks.append({"kind": kind_, "player": p["player"], "pid": p["pid"], "team": p["team"], "stat": stat,
                                   "rung": rung, "share": share, "mult": s["mult"], "expected": s["expected"],
                                   "why": s["why"], "dtd": p["dtd"], "season": rec["season"], "v_opp": rec["v_opp"],
-                                  "lift": lift or 0.0,
+                                  "lift": lift or 0.0, "range": s.get("range"), "thin": p.get("thin"),
                                   "price": price.get((p["pid"], stat, float(rung)))
                                   or price.get((p["pid"], stat, rung))})
         for k in picks:                                 # the read against the price, after the backtest's correction
@@ -623,3 +635,112 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# ------------------------------------------------------------------ tonight's card and the RA screen
+# karma, 16 Dec 2026: "is there anything new that we need that can make the read better and easier to choose.
+# i wont always be able to use you". The card applies the rules we settled on by hand, from the tests:
+#   * the builder picks the player and the stat; we take its rung or one below, never above (30 Nov)
+#   * backed picks only (read v price +3% or better)
+#   * rebounds and threes first: backed picks 1-29 Nov returned REB +10%, threes +17% at the builder's rung,
+#     assists about 0 and points -7% at every rung (claude/rung-tests-2026-11-30.md) -- so points and assists
+#     are off by default
+#   * nothing under 1.40, one pick per player, two per game; no unders at all (the read only makes overs)
+#   * Luka is fine when the model backs him (karma, 16 Dec: "i dont mind luka picks if model yes")
+CARD_STATS = ("REB", "FG3M")
+CARD_MIN_PRICE = 1.40
+CARD_MIN_EDGE = 0.03
+CARD_PER_GAME = 2
+CARD_LADDER_FROM = 3.0          # at this price or longer: $2 on the builder's rung + $1 one rung below
+CARD_STAT_ORDER = {"FG3M": 0, "REB": 1, "AST": 2, "PTS": 3}
+
+
+def tonight_card(reads, legs, stats=CARD_STATS, top=10, per_game=CARD_PER_GAME, skip_pids=()):
+    """[card rows] for the night from read_night's output (or the feed's copy) and the priced legs."""
+    alts = {}
+    for x in legs:
+        if x.get("kind") == "alt" and x.get("price"):
+            alts.setdefault((x["pid"], x["stat"]), []).append((float(x["th"]), float(x["price"])))
+    rows = []
+    for g, r in reads.items():
+        for k in r.get("picks") or []:
+            if (k["kind"] != "upside" or k["stat"] not in stats or not k.get("price") or k.get("edge") is None
+                    or k["edge"] < CARD_MIN_EDGE or k["price"] < CARD_MIN_PRICE or k.get("pid") in skip_pids):
+                continue
+            ladder = sorted(alts.get((k["pid"], k["stat"]), []))
+            below = [t for t in ladder if t[0] < float(k["rung"]) and t[1] >= CARD_MIN_PRICE]
+            below = below[-1] if below else None
+            if k["price"] >= CARD_LADDER_FROM and below:
+                stake = f"$2 on {k['rung']}+ @{k['price']:.2f}, $1 on {below[0]:g}+ @{below[1]:.2f}"
+            else:
+                stake = f"$3 on {k['rung']}+ @{k['price']:.2f}"
+            check = []
+            if k.get("dtd"):
+                check.append("day-to-day: check he plays")
+            if k.get("thin") is not None:
+                check.append(f"only {k['thin']} game(s) this season: check minutes")
+            rows.append(dict(k, game=g, stake=stake, below=below, check=check))
+    rows.sort(key=lambda k: (CARD_STAT_ORDER.get(k["stat"], 9), -k["edge"]))
+    out, per, seen = [], {}, set()
+    for k in rows:
+        if k["pid"] in seen or per.get(k["game"], 0) >= per_game:
+            continue
+        seen.add(k["pid"])
+        per[k["game"]] = per.get(k["game"], 0) + 1
+        out.append(k)
+    # the order on the card: best edge first within the agreed stat priority, then cut to `top`
+    return sorted(out, key=lambda k: (CARD_STAT_ORDER.get(k["stat"], 9), -k["edge"]))[:top]
+
+
+RA_MIN_MIN, RA_PRICES = 24, (1.6, 2.8)
+RA_TOP = 5            # backtest 1 Nov-14 Dec (39 nights): the top 5 a night on the main line landed 59%, +9.8%
+
+
+def ra_screen(legs, reads=None, main_line_only=True):
+    """RA players beating their price both this season and over the last 8: [(gap, leg, backed_by)], best first.
+    backed_by names the builder's backed rebound or assist pick for him, if any."""
+    backers = {}
+    for r in (reads or {}).values():
+        for k in r.get("picks") or []:
+            if k["kind"] == "upside" and k["stat"] in ("REB", "AST") and (k.get("edge") or -1) >= CARD_MIN_EDGE:
+                backers.setdefault(k["pid"], []).append(f"{k['rung']}+ {'rebounds' if k['stat'] == 'REB' else 'assists'}"
+                                                         f" {100 * k['edge']:+.0f}%")
+    best = {}
+    for x in legs:
+        if (x.get("stat") != "RA" or x.get("kind") not in (("over",) if main_line_only else ("over", "alt"))
+                or x.get("is_out") or (x.get("min_l10") or 0) < RA_MIN_MIN
+                or not (RA_PRICES[0] <= (x.get("price") or 0) <= RA_PRICES[1])
+                or x.get("hr_season") is None or x.get("hr_l8") is None):
+            continue
+        gap = min(x["hr_season"], x["hr_l8"]) - 1 / x["price"]
+        if gap > 0 and (x["pid"] not in best or gap > best[x["pid"]][0]):
+            best[x["pid"]] = (gap, x)
+    return sorted(((g, x, backers.get(x["pid"], [])) for g, x in best.values()), key=lambda t: -t[0])
+
+
+RA_BT_PATH = os.path.join(pb.ROOT, "journal", "_cache", "ra_backtest.json")
+
+
+def ra_backtest(nights=None, top=RA_TOP, path=None):
+    """How the RA screen's top picks a night did on every finished saved night, at the prices we saved.
+    Written to journal/_cache/ra_backtest.json (the update job refreshes it once a day)."""
+    picks = []
+    for d in nights or pb.line_nights():
+        graded = pb.graded_night(d) or []
+        for gap, x, _ in ra_screen(graded)[:top]:
+            if "hit" in x and not x.get("push"):
+                picks.append((d, x["hit"], x["price"]))
+    n = len(picks)
+    out = {"made": dt.date.today().isoformat(), "top": top, "picks": n, "nights": len({p[0] for p in picks}),
+           "hit": round(sum(p[1] for p in picks) / n, 3) if n else None,
+           "ret": round(sum((p[2] - 1) if p[1] else -1 for p in picks) / n, 3) if n else None}
+    with open(path or RA_BT_PATH, "w") as f:
+        json.dump(out, f)
+    return out
+
+
+def load_ra_backtest(path=None):
+    try:
+        return json.load(open(path or RA_BT_PATH))
+    except (OSError, ValueError):
+        return None
