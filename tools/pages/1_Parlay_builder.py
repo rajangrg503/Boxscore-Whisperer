@@ -844,6 +844,12 @@ def review_section(r):
                    "wrinkle worth a backtest; a factor needs 10+ misses before it means much.")
         st.dataframe([{"": f["factor"], "Misses": f"{100 * f['in_misses']:.0f}%", "All reads": f"{100 * f['in_all']:.0f}%",
                        "x": f"{f['x']:.1f}x", "Times": f["n"]} for f in r["factors"]], hide_index=True, width="stretch")
+    sg = {k: v for k, v in (r.get("singles") or {}).items() if isinstance(v, dict)}
+    if sg:
+        st.markdown("**Your logged singles by price and backing** (last 30 nights): does 'straights at 3.00+, backed "
+                    "by the builder' keep paying?")
+        st.dataframe([{"": k, "Bets": v["n"], "Won": v["won"], "Return": f"{100 * v['ret']:+.0f}%" if v["ret"] is not None else "--"}
+                      for k, v in sorted(sg.items())], hide_index=True, width="stretch")
     c = r.get("clv") or {}
     if c.get("all"):
         a = c["all"]

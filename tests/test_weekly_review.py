@@ -78,3 +78,23 @@ def test_clv_uses_the_last_pre_tip_price_after_the_bet(tmp_path, monkeypatch):
     main = dict(bet, price=1.9, legs=[dict(bet["legs"][0], line=3.5)])
     assert wr.bet_clv(main, closes)["close"] == 1.9                       # the over/under line, not an X+ rung
     assert wr.bet_clv(dict(bet, placed_at="2026-12-17T10:45:00+11:00"), closes) is None   # no close after the bet
+
+
+def test_singles_split_by_price_and_backing(tmp_path, monkeypatch):
+    picks = tmp_path / "journal" / "picks"
+    picks.mkdir(parents=True)
+    monkeypatch.setattr(wr, "ROOT", str(tmp_path))
+    def bet(i, player, rung, price):
+        json.dump({"source": "sportsbet", "price": price, "stake": 3, "legs_on_slip": 1, "legs": [
+            {"player": player, "pid": i, "stat": "REB", "line": rung - 0.5, "side": "over", "us_date": "2026-12-16"}]},
+            open(picks / f"{i}.json", "w"))
+    bet(1, "Kris Murray", 6, 4.8)        # backed rung, landed
+    bet(2, "Ace Bailey", 8, 5.2)         # not backed, missed
+    bet(3, "Isaiah Joe", 4, 2.25)        # void: did not play
+    actual = {1: 6, 2: 1, 3: None}
+    monkeypatch.setattr(wr, "_actual", lambda pid, stat, day: actual[pid])
+    graded = {"2026-12-16": {"picks": [{"player": "Kris Murray", "stat": "REB", "rung": 6}], "more": []}}
+    s = wr.singles_split({"2026-12-16"}, graded)
+    assert s["3.00+ backed"]["won"] == 1 and round(s["3.00+ backed"]["ret"], 2) == 3.8
+    assert s["3.00+ not backed"]["n"] == 1 and s["3.00+ not backed"]["ret"] == -1
+    assert "under 3 not backed" not in s                                    # the void is left out

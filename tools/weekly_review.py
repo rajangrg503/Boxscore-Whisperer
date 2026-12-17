@@ -231,6 +231,51 @@ def clv_report(dates):
             "rows": sorted(rows, key=lambda r: r["clv"])}
 
 
+# ------------------------------------------------------------------ singles: price band x backed
+# karma, 17 Dec 2026: "odds below 3 is not worth it". His 1-15 Dec singles said the split that mattered was
+# backed or not (3.00+ backed +20%, 3.00+ not backed -31%), so both are shown side by side.
+def _actual(pid, stat, day):
+    rows = [r for r in pc.rows_for(pid, [pc.season_of(day)]) if _date(r) == day]
+    if not rows or pc.nf(rows[0]["MIN"]) <= 0:
+        return None
+    return pc.value(rows[0], stat)
+
+
+def singles_split(dates, graded):
+    """Logged Sportsbet singles on these US dates: {'under 3'|'3.00+'} x {'backed'|'not backed'} -> n, won, return."""
+    out = collections.defaultdict(lambda: {"n": 0, "won": 0, "staked": 0.0, "back": 0.0})
+    for f in glob.glob(os.path.join(ROOT, "journal", "picks", "*.json")):
+        try:
+            b = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        legs = b.get("legs") or []
+        if b.get("source") != "sportsbet" or b.get("exclude_from_record") or len(legs) != 1 or b.get("legs_on_slip", 1) != 1:
+            continue
+        leg = legs[0]
+        if leg.get("us_date") not in dates or (leg.get("side") or "over") != "over":
+            continue
+        try:
+            got = _actual(int(leg["pid"]), leg["stat"], dt.date.fromisoformat(leg["us_date"]))
+        except Exception:                               # noqa: BLE001 -- a stat the logs don't carry
+            got = None
+        if got is None:
+            continue                                    # void / not played / not graded yet
+        rung = int(float(leg["line"]) + 0.5)
+        night = graded.get(leg["us_date"]) or {}
+        backed = any(pc.norm(k["player"]) == pc.norm(leg["player"]) and k["stat"] == leg["stat"] and int(k["rung"]) == rung
+                     for k in (night.get("picks") or []) + (night.get("more") or []))
+        price, stake = float(b.get("price") or leg.get("price")), float(b.get("stake") or 0)
+        key = ("3.00+" if price >= 3 else "under 3") + (" backed" if backed else " not backed")
+        o = out[key]
+        o["n"] += 1
+        o["staked"] += stake
+        if got > float(leg["line"]):
+            o["won"] += 1
+            o["back"] += stake * price
+    return {k: dict(v, ret=round((v["back"] - v["staked"]) / v["staked"], 3) if v["staked"] else None) for k, v in out.items()}
+
+
 def review(days=7, budget_secs=None):
     until = time.time() + budget_secs if budget_secs else None
     nights = finished_nights()
@@ -282,6 +327,10 @@ def review(days=7, budget_secs=None):
            "factors": factors, "repeat": [{"player": k[0], "stat": k[1], "times": v} for k, v in repeat.most_common()
                       if v >= (2 if len(recent) <= 10 else 3)][:12]}
     try:
+        out["singles"] = singles_split(set(finished_nights()[-30:]), graded)
+    except Exception as error:                          # noqa: BLE001
+        out["singles"] = {"error": str(error)[:120]}
+    try:
         out["clv"] = clv_report(set(recent) | set(finished_nights()[-30:]))
     except Exception as error:                          # noqa: BLE001 -- the review still stands without it
         out["clv"] = {"error": str(error)[:120]}
@@ -317,6 +366,10 @@ def write_md(r):
     lines += ["", f"## What the builder missed ({r['miss_count']} big beats out of {r['player_rows']} player-stats read)", ""]
     lines += [f"- {f['factor']}: {100 * f['in_misses']:.0f}% of misses v {100 * f['in_all']:.0f}% of all reads "
               f"(**{f['x']:.1f}x**, {f['n']} times)" for f in r["factors"]]
+    sg = {k: v for k, v in (r.get("singles") or {}).items() if isinstance(v, dict)}
+    if sg:
+        lines += ["", "## Logged singles by price and backing (last 30 nights)", "", "| | Bets | Won | Return |", "|---|---|---|---|"]
+        lines += [f"| {k} | {v['n']} | {v['won']} | {_pct(v['ret'])} |" for k, v in sorted(sg.items())]
     c = r.get("clv") or {}
     if c.get("all"):
         lines += ["", "## Did we beat the closing price? (singles, last 30 nights)", "",
