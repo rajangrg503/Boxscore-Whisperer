@@ -445,13 +445,15 @@ def read_night(date, legs=None, game=None):
     # missing market is noticed -- it often means late injury news. Not read into the picks.
     unpriced = {}
     priced_games = set(by_game)
+    gone = {(m.get("from"), int(m["pid"])) for m in roster_moves()    # traded away: not "missing a market"
+            if m.get("pid") and m.get("date", "9999") <= day.isoformat()}
     for g in priced_games:
         away, home = g.split("@")
         for team, opp in ((away, home), (home, away)):
             listed = injuries.get(team, {})
             out_ids = {e.get("pid") for e in listed.get("out", [])}
             for name, pid in _roster(team):
-                if pid in seen or pid in out_ids:
+                if pid in seen or pid in out_ids or (team, pid) in gone:
                     continue
                 read = player_read(pid, name, team, opp, day, allows=allows, kind=kind)
                 if read and read["usual_minutes"] >= 18:

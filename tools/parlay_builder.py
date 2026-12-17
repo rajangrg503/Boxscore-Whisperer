@@ -80,7 +80,14 @@ def _resolver():
             if len(c) == 1:
                 return idx[c[0]]
         c = [k for k in idx if k.replace(" ", "") == n.replace(" ", "")]
-        return idx[c[0]] if len(c) == 1 else (None, None)
+        if len(c) == 1:
+            return idx[c[0]]
+        if len(parts) >= 2 and len(parts[0]) >= 3:     # a short first name: "Cam Johnson" is Cameron Johnson
+            # (18 Dec 2026: Sportsbet's name hid all his lines from the builder)
+            c = [k for k in idx if k.split()[1:] == parts[1:] and k.split()[0].startswith(parts[0])]
+            if len(c) == 1:
+                return idx[c[0]]
+        return (None, None)
     return resolve
 
 

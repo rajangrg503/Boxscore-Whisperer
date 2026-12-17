@@ -342,3 +342,16 @@ def test_best_doubles_pair_different_games_without_threes():
     pairs = [(a["player"], b["player"]) for a, b, *_ in out]
     assert ("A", "B") not in pairs and all("D" not in p for p in pairs)
     assert pairs[0] == ("B", "C") and out[0][2] == round(1.7 * 1.9, 2)
+
+
+def test_a_short_first_name_resolves_to_the_full_name():
+    """18 Dec 2026: Sportsbet lists 'Cam Johnson'; the builder dropped all his lines."""
+    import parlay_builder as pb
+    import prop_context as pc
+    orig = pc.name_index
+    pc.name_index = lambda: {"cameron johnson": (1, "DEN"), "keldon johnson": (2, "SAS"), "cameron thomas": (3, "BKN")}
+    try:
+        r = pb._resolver()
+        assert r("Cam Johnson") == (1, "DEN") and r("Cam Thomas") == (3, "BKN") and r("Ca Johnson") == (None, None)
+    finally:
+        pc.name_index = orig
