@@ -603,7 +603,19 @@ with read_tab:
                    "his teammates are out. Backtest 1-27 Nov, backed picks: assists +13% a dollar when 3+ were out, "
                    "-30% with 0-2 out; threes +37% v -30%; rebounds paid either way (+14% and +10%); points 0% v -17%. "
                    "And the rung above the builder's lost 21% a dollar, so the builder's rung is the one.")
-        read_table([k for k in r["picks"] if k["kind"] == "upside"], r.get("outs"))
+        upside = [k for k in r["picks"] if k["kind"] == "upside"]
+        # karma, 17 Dec: "i see coin flip as backed" (McDaniels 20+ @2.73: on the list for the lift, but the
+        # read and the price agreed). Backed ones first; the rest behind a fold so they don't read as picks.
+        backed_up = [k for k in upside if (k.get("edge") or -1) >= COIN_FLIP]
+        rest_up = [k for k in upside if k not in backed_up]
+        if backed_up:
+            read_table(backed_up, r.get("outs"))
+        else:
+            st.info("Nothing backed in this game: every upside rung is a coin flip or priced too short.")
+        if rest_up:
+            with st.expander(f"Coin flips and short prices ({len(rest_up)}): the read likes him, but Sportsbet "
+                             "already priced it in. Not straights; small multi legs at most."):
+                read_table(rest_up, r.get("outs"))
         if r.get("more"):
             st.subheader("More with a good price")
             st.caption("karma, 16 Dec: 'no jamal murray ... no castle pts or pra?'. Backed rungs the list above leaves "

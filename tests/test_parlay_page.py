@@ -180,11 +180,13 @@ def test_game_read_tab_shows_our_picks_with_the_price_last(page):
 
 
 def test_picks_the_price_is_too_short_for_can_be_shown(page):
-    """Shown by default since 29 Nov (karma wanted every pick on screen); the box hides them."""
+    """Shown since 29 Nov (karma wanted every pick on screen); since 17 Dec the ones that aren't backed sit in a
+    fold under the backed ones, so a coin flip doesn't read as a pick ("i see coin flip as backed")."""
     at = page.run()
-    table = next(d.value for d in at.dataframe if "Read adds" in d.value.columns)
-    assert table["Pick"].tolist() == ["P0AAA0 20+ points", "P0AAA2 6+ assists"]
-    assert table["Read v price"].tolist() == ["+5% chance", "-20% chance"]
+    tables = [d.value for d in at.dataframe if "Read adds" in d.value.columns]
+    assert tables[0]["Pick"].tolist() == ["P0AAA0 20+ points"] and tables[0]["Backed?"].tolist() == ["✅ backed"]
+    assert tables[1]["Pick"].tolist() == ["P0AAA2 6+ assists"] and tables[1]["Read v price"].tolist() == ["-20% chance"]
+    assert any("Coin flips and short prices (1)" in e.label for e in at.expander)
 
 
 def test_builder_only_uses_legs_our_read_rates_at_the_price(page):
