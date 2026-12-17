@@ -276,3 +276,25 @@ def test_games_without_tonights_absent_key_men_are_blended_in(monkeypatch):
     read = gr.player_read(1, "Castle", "SAS", "CLE", dt.date(2026, 12, 15), without=without)
     assert read["stats"]["PTS"]["expected"] > plain["stats"]["PTS"]["expected"]
     assert any("without Key Man (4 games)" in w for w in read["stats"]["PTS"]["why"])
+
+
+def test_a_traded_player_counts_as_out_for_his_old_team(monkeypatch):
+    """karma, 17 Dec 2026: Denver traded Aaron Gordon -- no injury list shows him, but Denver is now without him."""
+    old = games(10, [14] * 10, minutes=28)                                      # AAA rows
+    for r in old:
+        r["MATCHUP"] = r["MATCHUP"].replace("AAA", "DEN")
+    new = games(2, [12, 12], minutes=26, start=40)
+    for r in new:
+        r["MATCHUP"] = r["MATCHUP"].replace("AAA", "LAC")
+    monkeypatch.setattr(pc, "rows_for", lambda pid, seasons, before=None: old + new)
+    monkeypatch.setattr(gr.pb, "load_injuries", lambda date: {"teams": {"DEN": {"out": [{"pid": 2, "name": "Someone"}]}}})
+    monkeypatch.setattr(gr, "roster_moves", lambda: [
+        {"player": "Aaron Gordon", "pid": 203932, "from": "DEN", "to": "LAC", "date": "2026-11-05"}])
+    day = dt.date(2026, 12, 20)
+    out = gr._absent_teammates(day, day)
+    names = [k[0] for k in out["DEN"]]
+    assert "Aaron Gordon" in names and "LAC" not in out
+    gordon = next(k for k in out["DEN"] if k[0] == "Aaron Gordon")
+    assert gordon[2] == {pc._date(r) for r in old}                             # only his Denver games
+    assert "DEN" not in gr._absent_teammates(dt.date(2026, 11, 1), dt.date(2026, 11, 1)) or \
+        "Aaron Gordon" not in [k[0] for k in gr._absent_teammates(dt.date(2026, 11, 1), dt.date(2026, 11, 1))["DEN"]]

@@ -375,6 +375,41 @@ def _absent_teammates(date, day):
                 keys.append((e["name"], st.mean(pc.nf(r["MIN"]) for r in rows), {pc._date(r) for r in rows}))
         if keys:
             out[team] = sorted(keys, key=lambda k: -k[1])
+    for team, keys in _moved_away(day).items():          # traded players: never on an injury list
+        have = {k[0] for k in out.get(team, [])}
+        out[team] = sorted(out.get(team, []) + [k for k in keys if k[0] not in have], key=lambda k: -k[1])
+    return out
+
+
+def roster_moves():
+    try:
+        return json.load(open(os.path.join(pc.ROOT, "data", "roster_moves.json"))).get("moves", [])
+    except (OSError, ValueError):
+        return []
+
+
+def _team_of(r):
+    t = (str(r.get("MATCHUP") or "").split() or [""])[0]
+    return pc.ALIAS.get(t, t)
+
+
+def _moved_away(day):
+    """{old team: [(name, minutes a game for that team, dates he played for it)]} for key players who left a team
+    by `day` (karma, 17 Dec 2026: Aaron Gordon traded, MPJ before him -- the injury list never shows them)."""
+    out = {}
+    for m in roster_moves():
+        try:
+            if dt.date.fromisoformat(m["date"]) > day:
+                continue
+            old = m["from"]
+            rows = [r for r in pc.rows_for(int(m["pid"]), [pc.season_of(day)])
+                    if pc._date(r) < day and pc.nf(r["MIN"]) > 0
+                    and _team_of(r) == old]
+        except (KeyError, ValueError, TypeError):
+            continue
+        if rows and st.mean(pc.nf(r["MIN"]) for r in rows) >= KEY_ABSENT_MIN:
+            out.setdefault(old, []).append((m["player"], st.mean(pc.nf(r["MIN"]) for r in rows),
+                                            {pc._date(r) for r in rows}))
     return out
 
 
