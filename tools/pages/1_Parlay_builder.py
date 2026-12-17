@@ -449,12 +449,24 @@ def sgm_block(sg):
                 "the table fills in as Sportsbet adds lines.")
 
 
+ROLE_LONGSHOT_PRICE = 5.0   # karma, 17 Dec: role players' points at 5.00+ landed 2 of 51 over 40 nights (-80%)
+ROLE_MINUTES = 26
+ROLE_JUMP = 4               # ... unless the read has his minutes going up (Mara with Hartenstein out)
+READ_MINS = {}              # {pid: (read minutes, usual minutes)} for the game being drawn
+
+
+def role_longshot(k):
+    m = READ_MINS.get(k.get("pid"))
+    return bool(k.get("stat") == "PTS" and (k.get("price") or 0) >= ROLE_LONGSHOT_PRICE and m
+                and m[1] < ROLE_MINUTES and m[0] - m[1] < ROLE_JUMP)
+
+
 def read_table(picks, outs=None):
     """outs: {team: players listed out}. Shown per pick because assist and threes picks only paid on
     short-handed teams over 1-27 Nov (see pb.team_outs)."""
     outs = outs or {}
     st.dataframe(
-        [{"Backed?": backed_text(k.get("edge")),
+        [{"Backed?": backed_text(k.get("edge")) + ("  ⚠️ role-player long shot (2 of 51 landed)" if role_longshot(k) else ""),
           "Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (day-to-day)" if k.get("dtd") else "")
                   + ("  (already bet on him)" if k.get("pid") in BET_PIDS else ""),
           "Read says": pct(k["share"]), "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],
@@ -583,6 +595,8 @@ with read_tab:
             r = dict(r, picks=[k for k in r["picks"] if k.get("edge") is None or k["edge"] > -COIN_FLIP])
         mins = {int(p["pid"]): (p.get("minutes") or 0, p.get("usual_minutes") or 0) for p in r.get("players") or []}
         mins.update({int(k): tuple(v) for k, v in (r.get("mins") or {}).items()})
+        READ_MINS.clear()
+        READ_MINS.update(mins)
         up = {pid: m for pid, m in mins.items() if m[0] - m[1] >= MINUTES_JUMP}
         jump = sorted([k for k in all_picks if k.get("pid") in up],
                       key=lambda k: (-(up[k["pid"]][0] - up[k["pid"]][1]), -(k.get("edge") if k.get("edge") is not None else -9)))

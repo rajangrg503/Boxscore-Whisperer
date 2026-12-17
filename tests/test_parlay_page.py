@@ -269,3 +269,19 @@ def test_scoreboard_shows_the_weekly_review(page, monkeypatch):
     assert any("Weekly review" in s.value for s in at.subheader)
     assert any("may have turned" in w.value for w in at.warning)
     assert any("Aday Mara REB (2x)" in c.value for c in at.caption)
+
+
+def test_role_player_points_longshots_are_flagged_unless_minutes_go_up():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pbpage_flags", PAGE)
+    src = open(PAGE).read()
+    ns = {}
+    start = src.index("ROLE_LONGSHOT_PRICE")
+    exec(src[start:src.index("def read_table")], ns)
+    ns["READ_MINS"].update({1: (21.0, 20.0), 2: (30.0, 22.7), 3: (34.0, 33.0)})
+    k = lambda pid, price, stat="PTS": {"pid": pid, "price": price, "stat": stat}   # noqa: E731
+    assert ns["role_longshot"](k(1, 5.7))                # Collins-type: role player, normal minutes, 5.70
+    assert not ns["role_longshot"](k(2, 5.5))            # Mara-type: minutes going up
+    assert not ns["role_longshot"](k(3, 6.0))            # starter
+    assert not ns["role_longshot"](k(1, 3.8))            # under 5.00
+    assert not ns["role_longshot"](k(1, 6.0, "REB"))     # points only
