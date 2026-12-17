@@ -449,8 +449,8 @@ def sgm_block(sg):
                 "the table fills in as Sportsbet adds lines.")
 
 
-ROLE_LONGSHOT_PRICE = 5.0   # karma, 17 Dec: role players' points at 5.00+ landed 2 of 51 over 40 nights (-80%)
-ROLE_MINUTES = 26
+ROLE_LONGSHOT_PRICE = 5.0   # karma, 17 Dec: points at 5.00+ for players under 31 min landed 5 of 89 over 40 nights
+ROLE_MINUTES = 31           # (under 26 min: 2 of 51, -80%; 26-31 min: 3 of 38, -58%; starters 31+ at 5.00+: +19%)
 ROLE_JUMP = 4               # ... unless the read has his minutes going up (Mara with Hartenstein out)
 READ_MINS = {}              # {pid: (read minutes, usual minutes)} for the game being drawn
 
@@ -466,7 +466,7 @@ def read_table(picks, outs=None):
     short-handed teams over 1-27 Nov (see pb.team_outs)."""
     outs = outs or {}
     st.dataframe(
-        [{"Backed?": backed_text(k.get("edge")) + ("  ⚠️ role-player long shot (2 of 51 landed)" if role_longshot(k) else ""),
+        [{"Backed?": backed_text(k.get("edge")) + ("  ⚠️ role-player long shot (5 of 89 landed)" if role_longshot(k) else ""),
           "Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (day-to-day)" if k.get("dtd") else "")
                   + ("  (already bet on him)" if k.get("pid") in BET_PIDS else ""),
           "Read says": pct(k["share"]), "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],

@@ -278,10 +278,11 @@ def test_role_player_points_longshots_are_flagged_unless_minutes_go_up():
     ns = {}
     start = src.index("ROLE_LONGSHOT_PRICE")
     exec(src[start:src.index("def read_table")], ns)
-    ns["READ_MINS"].update({1: (21.0, 20.0), 2: (30.0, 22.7), 3: (34.0, 33.0)})
+    ns["READ_MINS"].update({1: (21.0, 20.0), 2: (30.0, 22.7), 3: (34.0, 33.0), 4: (29.0, 28.5)})
     k = lambda pid, price, stat="PTS": {"pid": pid, "price": price, "stat": stat}   # noqa: E731
     assert ns["role_longshot"](k(1, 5.7))                # Collins-type: role player, normal minutes, 5.70
     assert not ns["role_longshot"](k(2, 5.5))            # Mara-type: minutes going up
     assert not ns["role_longshot"](k(3, 6.0))            # starter
+    assert ns["role_longshot"](k(4, 5.2))                # rotation player (28.5 min): 3 of 38 landed at 5.00+
     assert not ns["role_longshot"](k(1, 3.8))            # under 5.00
     assert not ns["role_longshot"](k(1, 6.0, "REB"))     # points only
