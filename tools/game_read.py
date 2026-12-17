@@ -370,7 +370,9 @@ def _absent_teammates(date, day):
         for e in listed.get("out", []):
             if not e.get("pid"):
                 continue
-            rows = [r for r in pc.rows_for(e["pid"], [pc.season_of(day)]) if pc._date(r) < day and pc.nf(r["MIN"]) > 0]
+            rows = [r for r in pc.rows_for(e["pid"], [pc.season_of(day)]) if pc._date(r) < day and pc.nf(r["MIN"]) > 0
+                    and _team_of(r) == team]       # only his games for THIS team: a new arrival listed out (Hachimura
+            # for DEN, 18 Dec 2026) made every Denver game read as "without Rui" from his Clippers games.
             if rows and st.mean(pc.nf(r["MIN"]) for r in rows) >= KEY_ABSENT_MIN:     # key men only
                 keys.append((e["name"], st.mean(pc.nf(r["MIN"]) for r in rows), {pc._date(r) for r in rows}))
         if keys:

@@ -298,3 +298,16 @@ def test_a_traded_player_counts_as_out_for_his_old_team(monkeypatch):
     assert gordon[2] == {pc._date(r) for r in old}                             # only his Denver games
     assert "DEN" not in gr._absent_teammates(dt.date(2026, 11, 1), dt.date(2026, 11, 1)) or \
         "Aaron Gordon" not in [k[0] for k in gr._absent_teammates(dt.date(2026, 11, 1), dt.date(2026, 11, 1))["DEN"]]
+
+
+def test_a_new_arrival_listed_out_is_not_a_missing_teammate(monkeypatch):
+    """18 Dec 2026: ESPN listed Hachimura out for DEN the day he was traded there; his Clippers games made every
+    Denver game read as 'without Rui'. Only games for the team that lists him count."""
+    lac = games(10, [14] * 10, minutes=30)
+    for r in lac:
+        r["MATCHUP"] = r["MATCHUP"].replace("AAA", "LAC")
+    monkeypatch.setattr(pc, "rows_for", lambda pid, seasons, before=None: lac)
+    monkeypatch.setattr(gr.pb, "load_injuries", lambda date: {"teams": {"DEN": {"out": [{"pid": 9, "name": "Rui Hachimura"}]}}})
+    monkeypatch.setattr(gr, "roster_moves", lambda: [])
+    day = dt.date(2026, 12, 20)
+    assert gr._absent_teammates(day, day) == {}
