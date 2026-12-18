@@ -47,6 +47,11 @@ NBA_COMPETITION = 6927
 # Market groupings on an NBA event page (found 1 Nov 2026): points,
 # rebounds, assists, reb+ast, threes, pts+reb+ast, pts+reb, pts+ast.
 GROUPINGS = (567, 568, 569, 570, 710, 782, 783, 784)
+# Double-double / triple-double (found 18 Dec 2026: "To Record A Double Double",
+# one selection per player). Saved as each event's "specials", NOT in "rows":
+# every reader of rows expects a counting stat with a line.
+SPECIALS_GROUPING = 571
+_SPECIAL = re.compile(r"^to record a (double|triple)[ -]double$", re.I)
 HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
                          "(KHTML, like Gecko) Chrome/130.0 Safari/537.36",
            "Accept": "application/json"}
@@ -135,6 +140,23 @@ def rows_for(event):
     return rows
 
 
+def specials_for(event):
+    """Double-double and triple-double prices: [{player, market: DD|TD, price}]."""
+    try:
+        markets = _get(f"Events/{event['id']}/MarketGroupings/{SPECIALS_GROUPING}/Markets")
+    except Unreachable:
+        return []
+    out = []
+    for m in markets or []:
+        hit = _SPECIAL.match((m.get("name") or "").strip())
+        if not hit:
+            continue
+        for s in m.get("selections") or []:
+            out.append({"player": s.get("name"), "market": "DD" if hit.group(1).lower() == "double" else "TD",
+                        "price": (s.get("price") or {}).get("winPrice")})
+    return out
+
+
 def snapshot(closing_within=None, now=None, out_dir=None):
     """Save one snapshot per US date of the games taken. Returns
     {us_date: path}. closing_within=N only takes games tipping in the next
@@ -148,7 +170,7 @@ def snapshot(closing_within=None, now=None, out_dir=None):
             continue                                   # live lines aren't closing lines
         if closing_within is not None and start - now > datetime.timedelta(minutes=closing_within):
             continue
-        taken.setdefault(e["us_date"], []).append(dict(e, rows=rows_for(e)))
+        taken.setdefault(e["us_date"], []).append(dict(e, rows=rows_for(e), specials=specials_for(e)))
     paths = {}
     stamp = now.astimezone(SYDNEY)
     for day, evs in taken.items():

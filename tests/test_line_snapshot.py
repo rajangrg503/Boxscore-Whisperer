@@ -27,6 +27,10 @@ def _fake(monkeypatch, line, alt_price):
                    "price": {"winPrice": 1.87}},
                   {"name": "Payton Pritchard Under", "unformattedHandicap": "22.5",
                    "price": {"winPrice": 1.89}}]}],
+        571: [{"name": "To Record A Double Double", "selections": [
+                  {"name": "Aday Mara", "price": {"winPrice": 3.45}}]},
+              {"name": "To Record A Triple Double", "selections": [
+                  {"name": "Shai Gilgeous-Alexander", "price": {"winPrice": 101}}]}],
     }
 
     def get(path):
@@ -105,3 +109,12 @@ def test_points_and_threes_thresholds_are_saved(tmp_path, monkeypatch):
     rows = ls._snapshots("2026-11-01", str(tmp_path))[0]["events"][0]["rows"]
     alts = {(r["stat"], r["threshold"], r["price"]) for r in rows if r["kind"] == "alt"}
     assert alts == {("PTS", 20, 1.28), ("FG3M", 3, 2.0), ("REB", 8, 1.5)}
+
+
+def test_double_double_prices_are_saved_apart_from_rows(tmp_path, monkeypatch):
+    _fake(monkeypatch, 13.5, 1.72)
+    ls.snapshot(now=START - datetime.timedelta(hours=5), out_dir=str(tmp_path))
+    ev = ls._snapshots("2026-11-01", str(tmp_path))[0]["events"][0]
+    assert {"player": "Aday Mara", "market": "DD", "price": 3.45} in ev["specials"]
+    assert {"player": "Shai Gilgeous-Alexander", "market": "TD", "price": 101} in ev["specials"]
+    assert all(r["stat"] not in ("DD", "TD") for r in ev["rows"])
