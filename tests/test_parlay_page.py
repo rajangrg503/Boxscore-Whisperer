@@ -286,3 +286,17 @@ def test_role_player_points_longshots_are_flagged_unless_minutes_go_up():
     assert ns["role_longshot"](k(4, 5.2))                # rotation player (28.5 min): 3 of 38 landed at 5.00+
     assert not ns["role_longshot"](k(1, 3.8))            # under 5.00
     assert not ns["role_longshot"](k(1, 6.0, "REB"))     # points only
+
+
+def test_minutes_up_legs_are_backed_rebounds_assists_threes_under_3():
+    """karma, 18 Dec: Flemings, Kispert, Gafford. Backed REB/AST/3PM under 3.00 for players 3+ minutes above usual."""
+    src = open(PAGE).read()
+    ns = {}
+    exec(src[src.index("ROLE_LONGSHOT_PRICE"):src.index("def read_table")], ns)
+    mins = {1: (33.0, 27.0), 2: (28.0, 27.0)}
+    leg = lambda pid, stat, price, edge=0.08, backed="backed", game="ATL@DEN", kind="alt": {   # noqa: E731
+        "pid": pid, "stat": stat, "price": price, "read_edge": edge, "backed": backed, "game": game, "kind": kind}
+    legs = [leg(1, "REB", 2.1, 0.06), leg(1, "REB", 2.6, 0.10), leg(1, "FG3M", 2.4), leg(1, "PTS", 2.0),
+            leg(1, "AST", 3.4), leg(1, "AST", 1.9, backed="coin flip"), leg(2, "REB", 2.0), leg(1, "REB", 2.0, game="X@Y")]
+    got = ns["minutes_up_legs"](legs, "ATL@DEN", mins)
+    assert [(x["stat"], x["price"]) for x in got] == [("REB", 2.6), ("FG3M", 2.4)]

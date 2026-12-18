@@ -455,6 +455,28 @@ ROLE_JUMP = 4               # ... unless the read has his minutes going up (Mara
 READ_MINS = {}              # {pid: (read minutes, usual minutes)} for the game being drawn
 
 
+MINUTES_UP_LEG = 3          # minutes above his usual for the "minutes up" legs (karma, 18 Dec)
+MINUTES_UP_STATS = ("REB", "AST", "FG3M")
+
+
+def minutes_up_legs(legs, game, mins, top=8):
+    """Backed REB / AST / 3PM legs under 3.00 for players the read has 3+ minutes above usual.
+    Backtest 1 Nov-15 Dec (claude/injury-minutes-backtest-2026-12-18.md): backed single-stat legs under 3.00 were
+    +7% a dollar with a 3+ minute jump v -3% without; threes +9%, assists +7%, rebounds +6%, points -3%.
+    Multi legs, not straights. Best edge first, one leg per player and stat (the highest-edge rung)."""
+    best = {}
+    for x in legs:
+        m = mins.get(x.get("pid"))
+        if (x.get("game") != game or not m or m[0] - m[1] < MINUTES_UP_LEG or x.get("stat") not in MINUTES_UP_STATS
+                or x.get("kind") not in ("alt", "over") or x.get("backed") != "backed"
+                or not 1.4 <= (x.get("price") or 0) < 3.0):
+            continue
+        key = (x["pid"], x["stat"])
+        if key not in best or (x.get("read_edge") or 0) > (best[key].get("read_edge") or 0):
+            best[key] = x
+    return sorted(best.values(), key=lambda x: -(x.get("read_edge") or 0))[:top]
+
+
 def role_longshot(k):
     m = READ_MINS.get(k.get("pid"))
     return bool(k.get("stat") == "PTS" and (k.get("price") or 0) >= ROLE_LONGSHOT_PRICE and m
@@ -610,6 +632,18 @@ with read_tab:
                        + ". Backtest 1-27 Nov: backed picks in this group landed 37% v 30% the prices implied "
                          "(68 picks, so a lean, not proof). 28 Nov: Rollins (35 v 23 min) landed 10+, 15+ and 20+ points.")
             read_table(jump, r.get("outs"))
+        mup = minutes_up_legs(all_legs, read_game, mins)
+        if mup:
+            st.subheader("Minutes up: backed legs for the multi")
+            st.caption("karma, 18 Dec (Flemings 19, Kispert's threes, Gafford's boards). Backed rebounds, assists and "
+                       f"threes under 3.00 for players the read has {MINUTES_UP_LEG}+ minutes above usual. Backtest "
+                       "1 Nov-15 Dec: +7% a dollar (55% landed) v -3% without the jump; threes +9%, assists +7%, "
+                       "rebounds +6%. Points left out (-3%). Multi legs, not straights; at 3.00+ the jump didn't help.")
+            st.dataframe(
+                [{"Leg": pb.leg_label(x), "Price": round(x["price"], 2), "Read": pct(x.get("read")),
+                  "Price implies": pct(1 / x["price"]),
+                  "Minutes (usual)": f"{mins[x['pid']][0]:.0f} ({mins[x['pid']][1]:.0f})"} for x in mup],
+                hide_index=True, width="stretch")
         st.subheader("Biggest advantages")
         st.caption("Upside picks: the highest rung he reaches in 25-60% of his games as read. Ordered by 'Read adds': "
                    "how much the read raises his chance at that number over his plain season. Only stats he "
