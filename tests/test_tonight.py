@@ -1,0 +1,33 @@
+"""tools/tonight.py: the terminal screen's leg pickers."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+
+import tonight as tn  # noqa: E402
+
+
+def _leg(pid, stat, price, edge, read=0.7, kind="alt", backed="backed", **kw):
+    return dict(pid=pid, player=f"P{pid}", stat=stat, price=price, read_edge=edge, read=read, kind=kind,
+                backed=backed, th=10, **kw)
+
+
+def test_straights_keep_backed_overs_at_3_to_6_best_edge_per_stat():
+    legs = [_leg(1, "REB", 4.0, 0.10), _leg(1, "REB", 5.0, 0.15), _leg(2, "PTS", 2.0, 0.3),
+            _leg(3, "AST", 4.0, 0.2, backed="not backed"), _leg(4, "PRA", 4.0, 0.2)]
+    got = tn.straights(legs)
+    assert [(x["pid"], x["price"]) for x in got] == [(1, 5.0)]
+
+
+def test_sgm_legs_skip_day_to_day_and_take_one_leg_per_player():
+    legs = [_leg(1, "PTS", 1.8, 0.10), _leg(1, "REB", 1.9, 0.20), _leg(2, "AST", 1.7, 0.3, dtd=True),
+            _leg(3, "PTS", 1.6, 0.05, read=0.5)]
+    got = tn.sgm_legs(legs)
+    assert [(x["pid"], x["stat"]) for x in got] == [(1, "REB")]
+
+
+def test_double_double_priced_like_the_single_points_to_the_single():
+    legs = [_leg(1, "PTS", 1.03, 0), _leg(1, "REB", 6.0, 0)]
+    for x in legs:
+        x["player"] = "RJ"
+    assert tn.dd_singles(legs, [{"player": "RJ", "market": "DD", "price": 5.2}]) == [("RJ", 5.2, "REB", 6.0)]

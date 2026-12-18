@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Tonight's screen in the terminal: what Claude runs in the morning, without Claude.
+
+    python3 tools/tonight.py                 # tonight's slate (US date from New York time)
+    python3 tools/tonight.py 2026-12-19      # a given US date
+    python3 tools/tonight.py --game HOU@MEM  # one game only
+
+Prints, per game: injuries, backed straights at 3.00-6.00, "minutes up" legs for multis,
+backed SGM legs (main line or rung below), and double-doubles where the single stat is the
+better bet. Reads the saved Sportsbet lines (journal/lines, every 20 min) and ESPN injuries.
+For minutes that include tonight's outs, click "Project these games again" in the Journal first.
+
+Rules it applies (karma's, Nov-Dec 2026): overs only; backed = read beats price by 3+ points;
+straights 3.00-6.00 ($3); hunches $1-2; multis/SGM legs under 3.00 ($2).
+Flags: DTD = day-to-day (wait for news); CHECK = edge of +0.25 or more (often a minutes or data
+glitch); the builder can't judge a rung above a player's best game (it shows ~1%).
+"""
+import argparse
+import datetime as dt
+import glob
+import json
+import os
+import sys
+from collections import defaultdict
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+STRAIGHT_LO, STRAIGHT_HI = 3.0, 6.0
+SGM_LO, SGM_HI, SGM_MIN_READ = 1.25, 2.3, 0.60
+SINGLE_STATS = ("PTS", "REB", "AST", "FG3M")
+# Opponents' overs since 1 Nov 2026 (league average -9.6%); see claude/results-2026-12-18.md
+GOOD_OPP = {"WAS": "+1.6%", "DET": "-1.5%", "LAC": "-3.3%", "LAL": "-3.8%", "DEN": "-5.0%"}
+BAD_OPP = {"CHA": "-20.6%", "SAC": "-17.6%", "CHI": "-16.1%", "GSW": "-15.9%", "SAS": "-14.7%"}
+
+
+def us_today():
+    return dt.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+
+
+def straights(legs, top=5):
+    """Best backed over per (player, stat) at 3.00-6.00, biggest edge first."""
+    best = {}
+    for x in legs:
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
+                or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)):
+            continue
+        k = (x["pid"], x["stat"])
+        if k not in best or x["read_edge"] > best[k]["read_edge"]:
+            best[k] = x
+    return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
+
+
+def sgm_legs(legs, top=8):
+    """One backed leg per player, priced like a main line or the rung below, healthy players only."""
+    best = {}
+    for x in legs:
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
+                or x.get("is_out") or x.get("dtd") or not (SGM_LO <= x["price"] <= SGM_HI)
+                or (x.get("read") or 0) < SGM_MIN_READ):
+            continue
+        if x["pid"] not in best or x["read_edge"] > best[x["pid"]]["read_edge"]:
+            best[x["pid"]] = x
+    return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
+
+
+def minutes_up(legs, mins, jump=3.0, top=6):
+    best = {}
+    for x in legs:
+        m = mins.get(x["pid"])
+        if (not m or m[0] - m[1] < jump or x.get("backed") != "backed" or x["kind"] not in ("alt", "over")
+                or x["stat"] not in ("REB", "AST", "FG3M") or not (1.4 <= x["price"] < 3.0)):
+            continue
+        k = (x["pid"], x["stat"])
+        if k not in best or x["read_edge"] > best[k]["read_edge"]:
+            best[k] = x
+    return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
+
+
+def dd_singles(legs, specials):
+    """Double-doubles priced no better than the player's 10+ in a stat: the single is the better bet."""
+    ten = defaultdict(dict)
+    for x in legs:
+        if x["kind"] == "alt" and x["stat"] in ("PTS", "REB", "AST") and int(x["th"]) == 10:
+            ten[x["player"]][x["stat"]] = x["price"]
+    out = []
+    for s in specials:
+        if s.get("market") != "DD" or not s.get("price"):
+            continue
+        t = ten.get(s["player"], {})
+        if t.get("PTS") and t["PTS"] <= 1.25:          # points near-certain: the DD is the other stat
+            for st in ("REB", "AST"):
+                if t.get(st) and t[st] >= s["price"] - 0.05:
+                    out.append((s["player"], s["price"], st, t[st]))
+    return out
+
+
+def latest_specials(date):
+    files = glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   "journal", "lines", date, "*.json"))
+    best, taken = {}, ""
+    for f in files:
+        try:
+            s = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        if s.get("taken_at", "") >= taken:
+            taken = s["taken_at"]
+            best = {e.get("game"): (e.get("specials") or [], e.get("start")) for e in s.get("events", [])}
+    return best, taken
+
+
+def label(x):
+    import parlay_builder as pb
+    return pb.leg_label(x)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")
+    ap.add_argument("--game", default=None, help="one game, e.g. HOU@MEM")
+    a = ap.parse_args(argv)
+    date = a.date or us_today()
+
+    import parlay_builder as pb
+    import game_read as gr
+    legs = pb.load_legs(date)
+    if not legs:
+        print(f"No saved Sportsbet lines for {date}. Is the lines job running? (python3 tools/line_snapshot.py)")
+        return 1
+    night = gr.read_night(date, legs, game=a.game)
+    gr.annotate_legs(legs, night)
+    mins = {p["pid"]: (p["minutes"], p["usual_minutes"]) for r in night.values() for p in r["players"]}
+    inj = pb.load_injuries(date)
+    specials, taken = latest_specials(date)
+    now = dt.datetime.now(dt.timezone.utc)
+
+    games = sorted({x["game"] for x in legs if not a.game or x["game"] == a.game})
+    backed_n = {g: sum(1 for x in legs if x["game"] == g and x.get("backed") == "backed"
+                       and x["kind"] in ("alt", "over")) for g in games}
+    print(f"\n=== Tonight {date}  (lines {taken[11:16] or '?'} AEDT, injuries {str(inj.get('made_at', '?'))[11:16]}) ===")
+    print("SGM games (most backed legs): " + ", ".join(f"{g} {backed_n[g]}" for g in sorted(games, key=lambda g: -backed_n[g])[:3]))
+    teams = inj.get("teams") or {}
+    for g in sorted(games, key=lambda g: (specials.get(g, ([], ""))[1] or "", g)):
+        sp, start = specials.get(g, ([], None))
+        if start and dt.datetime.fromisoformat(start) <= now:
+            continue
+        gl = [x for x in legs if x["game"] == g]
+        away, home = g.split("@")
+        tip = dt.datetime.fromisoformat(start).astimezone(ZoneInfo("Australia/Sydney")).strftime("%H:%M") if start else "?"
+        print(f"\n--- {g}  tip {tip} AEDT  ({backed_n[g]} backed legs) ---")
+        for t, opp in ((away, home), (home, away)):
+            o = ", ".join(e["name"] for e in (teams.get(t) or {}).get("out", []))
+            d = ", ".join(e["name"] for e in (teams.get(t) or {}).get("dtd", []))
+            note = f"  [vs {opp}: opponents' overs {GOOD_OPP[opp]} good]" if opp in GOOD_OPP else (
+                f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
+            print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}")
+        st = straights(gl)
+        print("  Straights 3.00-6.00 (backed, $3):")
+        for x in st or []:
+            flags = (" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
+            print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
+        if not st:
+            print("    none")
+        mu = minutes_up(gl, mins)
+        if mu:
+            print("  Minutes up (multi legs, $2):")
+            for x in mu:
+                m = mins[x["pid"]]
+                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%}  min {m[0]:.0f} v {m[1]:.0f}")
+        sg = sgm_legs(gl)
+        if len(sg) >= 4:
+            price = 1.0
+            for x in sg:
+                price *= x["price"]
+            print(f"  SGM legs (backed, main line / rung below; before Sportsbet's cut ~{price:.0f}):")
+            print("    " + "; ".join(f"{label(x)} @{x['price']}" for x in sg))
+        for pl, ddp, stat, sp_ in dd_singles(gl, sp):
+            print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
+    print("\nNo unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
