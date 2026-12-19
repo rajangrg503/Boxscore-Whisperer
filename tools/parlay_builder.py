@@ -113,6 +113,18 @@ def _latest_rows(date):
     return list(last.values())
 
 
+def _moved_to(pid, day):
+    """His new team after a trade in data/roster_moves.json, from the move date on. Without it a traded
+    player's first games read his OLD team (stale roster cache), which isn't in the game, so the builder
+    dropped him (karma, 19 Dec 2026: will Hachimura, Jones Jr. and Dunn show for Denver?)."""
+    try:
+        moves = json.load(open(os.path.join(ROOT, "data", "roster_moves.json"))).get("moves", [])
+    except (OSError, ValueError):
+        return None
+    hit = [m for m in moves if str(m.get("pid")) == str(pid) and m.get("date", "9999") <= day.isoformat()]
+    return max(hit, key=lambda m: m["date"])["to"] if hit else None
+
+
 def _slate_players(date):
     out = {}
     for g in (pc.slate_file(date) or {}).get("games", []):
@@ -399,7 +411,7 @@ def load_legs(date, with_actuals=False):
         prior, today = logs[pid]
         s = slate.get(pid, {})
         sides_of_game = game.split("@")
-        team = s.get("team") or roster_team or pc.ALIAS.get(pc.team_from_rows(prior), pc.team_from_rows(prior))
+        team = s.get("team") or _moved_to(pid, day) or roster_team or pc.ALIAS.get(pc.team_from_rows(prior), pc.team_from_rows(prior))
         if team not in sides_of_game:                 # no slate and a stale team (traded): unknown
             team = None
         opp = s.get("opp") or (next((t for t in sides_of_game if t != team), None) if team else None)

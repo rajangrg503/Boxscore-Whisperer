@@ -355,3 +355,10 @@ def test_a_short_first_name_resolves_to_the_full_name():
         assert r("Cam Johnson") == (1, "DEN") and r("Cam Thomas") == (3, "BKN") and r("Ca Johnson") == (None, None)
     finally:
         pc.name_index = orig
+
+
+def test_a_traded_player_reads_his_new_team_from_the_move_date():
+    import datetime as _dt
+    assert pb._moved_to(1629060, _dt.date(2026, 12, 19)) == "DEN"      # Hachimura, LAC -> DEN on 17 Dec
+    assert pb._moved_to(1629060, _dt.date(2026, 12, 16)) is None
+    assert pb._moved_to(1, _dt.date(2026, 12, 19)) is None
