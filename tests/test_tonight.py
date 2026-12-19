@@ -31,3 +31,8 @@ def test_double_double_priced_like_the_single_points_to_the_single():
     for x in legs:
         x["player"] = "RJ"
     assert tn.dd_singles(legs, [{"player": "RJ", "market": "DD", "price": 5.2}]) == [("RJ", 5.2, "REB", 6.0)]
+
+
+def test_best_five_takes_the_legs_most_likely_to_land():
+    legs = [_leg(i, "PTS", 1.8, 0.1, read=r) for i, r in enumerate([0.6, 0.9, 0.7, 0.65, 0.8, 0.75, 0.62])]
+    assert [x["read"] for x in tn.best_five(legs)] == [0.9, 0.8, 0.75, 0.7, 0.65]

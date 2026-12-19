@@ -64,6 +64,12 @@ def sgm_legs(legs, top=8):
     return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
 
 
+def best_five(sgm, n=5):
+    """The n SGM legs most likely to land (highest read). Fewer legs land far more often:
+    4 legs at ~65% each all land ~1 in 5, 7 legs ~1 in 20 (karma, 19 Dec: only the 4-leg Cavs SGM cashed)."""
+    return sorted(sgm, key=lambda x: -(x.get("read") or 0))[:n]
+
+
 def minutes_up(legs, mins, jump=3.0, top=6):
     best = {}
     for x in legs:
@@ -175,6 +181,12 @@ def main(argv=None):
                 price *= x["price"]
             print(f"  SGM legs (backed, main line / rung below; before Sportsbet's cut ~{price:.0f}):")
             print("    " + "; ".join(f"{label(x)} @{x['price']}" for x in sg))
+            b5 = best_five(sg)
+            p5 = 1.0
+            for x in b5:
+                p5 *= x["price"]
+            print(f"  Best 5 (most likely to land, $2 regular nights; ~{p5:.0f} before the cut):")
+            print("    " + "; ".join(f"{label(x)} @{x['price']} ({x['read']:.0%})" for x in b5))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
     print("\nNo unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
