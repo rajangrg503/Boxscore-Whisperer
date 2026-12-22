@@ -38,17 +38,25 @@ def us_today():
     return dt.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
 
 
-def straights(legs, top=5):
-    """Best backed over per (player, stat) at 3.00-6.00, biggest edge first."""
-    best = {}
+# Backtest 1 Nov-21 Dec 2026 (46 nights, one pick per player-stat at 3.00-6.00, edge +0.10 to +0.20, $1):
+# threes +22%, points +3%, rebounds +1%, assists -13%. Taking the LOWEST backed rung that's still 3.00+
+# beat the builder's best-edge rung (+0.8% v -2.1%; December +12% v +9%). Edge under +0.10 lost.
+STAT_NOTE = {"FG3M": "threes +22%", "PTS": "points ~even", "REB": "rebounds ~even", "AST": "assists -13%: only with a role reason"}
+STAT_ORDER = {"FG3M": 0, "PTS": 1, "REB": 2, "AST": 3}
+
+
+def straights(legs, top=6):
+    """One backed over per (player, stat) at 3.00-6.00: the LOWEST backed rung still at 3.00+, threes first,
+    then biggest edge. Edges under +0.10 are marked thin."""
+    lowest = {}
     for x in legs:
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
                 or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)):
             continue
         k = (x["pid"], x["stat"])
-        if k not in best or x["read_edge"] > best[k]["read_edge"]:
-            best[k] = x
-    return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
+        if k not in lowest or x["th"] < lowest[k]["th"]:
+            lowest[k] = x
+    return sorted(lowest.values(), key=lambda x: (STAT_ORDER.get(x["stat"], 9), -x["read_edge"]))[:top]
 
 
 def sgm_legs(legs, top=8):
@@ -162,9 +170,10 @@ def main(argv=None):
                 f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
             print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}")
         st = straights(gl)
-        print("  Straights 3.00-6.00 (backed, $3):")
+        print("  Straights 3.00-6.00 (backed, lowest rung still 3.00+; $2-3):")
         for x in st or []:
-            flags = (" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
+            flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
+                     + (" thin" if x["read_edge"] < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
             print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
         if not st:
             print("    none")

@@ -12,11 +12,13 @@ def _leg(pid, stat, price, edge, read=0.7, kind="alt", backed="backed", **kw):
                 backed=backed, th=10, **kw)
 
 
-def test_straights_keep_backed_overs_at_3_to_6_best_edge_per_stat():
-    legs = [_leg(1, "REB", 4.0, 0.10), _leg(1, "REB", 5.0, 0.15), _leg(2, "PTS", 2.0, 0.3),
-            _leg(3, "AST", 4.0, 0.2, backed="not backed"), _leg(4, "PRA", 4.0, 0.2)]
+def test_straights_take_the_lowest_backed_rung_at_3_plus_threes_first():
+    a = _leg(1, "REB", 4.0, 0.10); a["th"] = 8
+    b = _leg(1, "REB", 5.0, 0.15); b["th"] = 10
+    c = _leg(5, "FG3M", 3.5, 0.11); c["th"] = 3
+    legs = [a, b, c, _leg(2, "PTS", 2.0, 0.3), _leg(3, "AST", 4.0, 0.2, backed="not backed"), _leg(4, "PRA", 4.0, 0.2)]
     got = tn.straights(legs)
-    assert [(x["pid"], x["price"]) for x in got] == [(1, 5.0)]
+    assert [(x["pid"], x["price"]) for x in got] == [(5, 3.5), (1, 4.0)]
 
 
 def test_sgm_legs_skip_day_to_day_and_take_one_leg_per_player():
