@@ -37,4 +37,11 @@ def test_double_double_priced_like_the_single_points_to_the_single():
 
 def test_best_five_takes_the_legs_most_likely_to_land():
     legs = [_leg(i, "PTS", 1.8, 0.1, read=r) for i, r in enumerate([0.6, 0.9, 0.7, 0.65, 0.8, 0.75, 0.62])]
-    assert [x["read"] for x in tn.best_five(legs)] == [0.9, 0.8, 0.75, 0.7, 0.65]
+    assert [x["read"] for x in tn.best_five(legs)] == [0.9, 0.8, 0.75, 0.7]
+
+
+def test_sgm_legs_leave_out_stars_points():
+    star_line = _leg(9, "PTS", 1.9, 0.2, kind="over"); star_line["th"] = 27.5
+    star_alt = _leg(9, "PTS", 1.7, 0.3); star_alt["th"] = 25
+    role = _leg(8, "REB", 1.8, 0.1)
+    assert [x["pid"] for x in tn.sgm_legs([star_line, star_alt, role])] == [8]

@@ -59,10 +59,17 @@ def straights(legs, top=6):
     return sorted(lowest.values(), key=lambda x: (STAT_ORDER.get(x["stat"], 9), -x["read_edge"]))[:top]
 
 
+STAR_PTS_LINE = 22.5    # stars' points legs under 3.00 lost 18% (23% v a short-handed opponent): left out of SGMs
+
+
 def sgm_legs(legs, top=8):
-    """One backed leg per player, priced like a main line or the rung below, healthy players only."""
+    """One backed leg per player, priced like a main line or the rung below, healthy players only.
+    No stars' points legs (main points line 22.5+): backtest 1 Nov-21 Dec, -18%; the rung below didn't fix it."""
+    star = {x["pid"] for x in legs if x["stat"] == "PTS" and x["kind"] == "over" and x["th"] >= STAR_PTS_LINE}
     best = {}
     for x in legs:
+        if x["stat"] == "PTS" and x["pid"] in star:
+            continue
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
                 or x.get("is_out") or x.get("dtd") or not (SGM_LO <= x["price"] <= SGM_HI)
                 or (x.get("read") or 0) < SGM_MIN_READ):
@@ -72,7 +79,7 @@ def sgm_legs(legs, top=8):
     return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
 
 
-def best_five(sgm, n=5):
+def best_five(sgm, n=4):
     """The n SGM legs most likely to land (highest read). Fewer legs land far more often:
     4 legs at ~65% each all land ~1 in 5, 7 legs ~1 in 20 (karma, 19 Dec: only the 4-leg Cavs SGM cashed)."""
     return sorted(sgm, key=lambda x: -(x.get("read") or 0))[:n]
@@ -188,13 +195,13 @@ def main(argv=None):
             price = 1.0
             for x in sg:
                 price *= x["price"]
-            print(f"  SGM legs (backed, main line / rung below; before Sportsbet's cut ~{price:.0f}):")
+            print(f"  SGM legs (backed, no star points; full-length SGMs lost ~77% in the backtest, ~{price:.0f}):")
             print("    " + "; ".join(f"{label(x)} @{x['price']}" for x in sg))
             b5 = best_five(sg)
             p5 = 1.0
             for x in b5:
                 p5 *= x["price"]
-            print(f"  Best 5 (most likely to land, $2 regular nights; ~{p5:.0f} before the cut):")
+            print(f"  Best 4 (most likely to land; $2, one a night at most; ~{p5:.0f} before the cut):")
             print("    " + "; ".join(f"{label(x)} @{x['price']} ({x['read']:.0%})" for x in b5))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
