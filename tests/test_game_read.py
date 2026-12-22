@@ -311,3 +311,12 @@ def test_a_new_arrival_listed_out_is_not_a_missing_teammate(monkeypatch):
     monkeypatch.setattr(gr, "roster_moves", lambda: [])
     day = dt.date(2026, 12, 20)
     assert gr._absent_teammates(day, day) == {}
+
+
+def test_a_longshot_over_is_read_at_its_raw_chance_not_the_calibrated_floor():
+    night = {"G": {"players": [{"pid": 7, "stats": {"REB": {"chance": {"4": 0.33, "6": 0.06, "8": 0.03}}}}]}}
+    long_leg = {"pid": 7, "stat": "REB", "kind": "alt", "th": 8, "price": 21.0}
+    short_leg = {"pid": 7, "stat": "REB", "kind": "alt", "th": 4, "price": 2.5}
+    gr.annotate_legs([long_leg, short_leg], night)
+    assert long_leg["read"] == 0.03 and long_leg["backed"] != "backed"
+    assert short_leg["read"] == gr.calibrated(0.33)

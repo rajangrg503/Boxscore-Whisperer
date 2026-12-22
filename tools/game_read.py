@@ -663,6 +663,14 @@ def game_sgm(night, legs):
     return out
 
 
+# Above this price an over is read at its RAW chance. The calibration table floors every chance at 10-15%
+# (CAL_POINTS starts at 0 -> 0.10), so a rung a player almost never reaches looked backed at long prices:
+# Isaiah Joe 8+ rebounds at 21.0 (reaches it once a season) read 15.5% v 4.8% implied (22 Dec 2026).
+# Backtest 1 Nov-21 Dec: backed legs at 10-30 hit 4.5% v 7.3% implied (-37%); on the raw chance 978 instead
+# of 4973 were backed (-29%). Longshots still lose either way: this stops the builder calling them backed.
+LONGSHOT_PRICE = 6.0
+
+
 def calibrated(share):
     """The read's chance mapped to what such reads actually landed at (CAL_POINTS, straight lines between)."""
     share = _clip(share, 0.0, 1.0)
@@ -695,6 +703,8 @@ def annotate_legs(legs, night):
         over = 1.0 if rung < 1 else 0.0 if rung > top else chance.get(str(rung), 0.0)
         if rung > top:                                  # past his best game: no calibration lifts it
             read = 1.0 if x["kind"] == "under" else 0.0
+        elif x["kind"] != "under" and x["price"] > LONGSHOT_PRICE:
+            read = over                                 # longshots: the raw chance, not the calibrated floor
         else:
             read = (1 - calibrated(over)) if x["kind"] == "under" else calibrated(over)
         x["read"] = round(min(max(read, 0.01), 0.99), 3)
