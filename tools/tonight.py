@@ -34,6 +34,29 @@ GOOD_OPP = {"WAS": "+1.6%", "DET": "-1.5%", "LAC": "-3.3%", "LAL": "-3.8%", "DEN
 BAD_OPP = {"CHA": "-20.6%", "SAC": "-17.6%", "CHI": "-16.1%", "GSW": "-15.9%", "SAS": "-14.7%"}
 
 
+PRESSURE = {"LAL", "ATL", "TOR", "DET", "DAL", "BOS", "MIN", "GSW"}   # most turnovers forced (22 Dec test)
+BLOWOUT_OPP = {"BKN", "MIL"}                                          # karma's rule: no bets on their opponents
+
+
+def rule_flags(x, big=False, new_team=False):
+    """karma's rules and the 22 Dec backtests, as short flags on a pick (claude/watch-next-slates.md)."""
+    f = []
+    opp = x.get("opp")
+    if opp in BLOWOUT_OPP:
+        f.append(f"v {opp}: blowout rule, skip")
+    if opp == "DEN" and x["price"] >= 3.0:
+        f.append("v DEN 3.00+ rung: -31%, skip")
+    if opp == "OKC" and x["stat"] == "FG3M":
+        f.append("threes v OKC +11%")
+    if x["stat"] == "AST" and big:
+        f.append("big v pressure D +11%" if opp in PRESSURE else "big's assists, no pressure D: skip")
+    if x["stat"] == "REB" and x["read_edge"] >= 0.25:
+        f.append("rebound CHECK -23%: skip")
+    if new_team:
+        f.append("new team: $1-2")
+    return f
+
+
 def us_today():
     return dt.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
 
@@ -136,6 +159,11 @@ def label(x):
     return pb.leg_label(x)
 
 
+def pc_season(date):
+    import prop_context as pc
+    return pc.season_of(dt.date.fromisoformat(date))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")
@@ -152,6 +180,17 @@ def main(argv=None):
     night = gr.read_night(date, legs, game=a.game)
     gr.annotate_legs(legs, night)
     mins = {p["pid"]: (p["minutes"], p["usual_minutes"]) for r in night.values() for p in r["players"]}
+    try:
+        _, kind = gr.opponent_allows(pc_season(date))
+    except Exception:                                    # noqa: BLE001
+        kind = lambda pid: None                          # noqa: E731
+    moved = {}
+    for m in gr.roster_moves():
+        try:
+            if 0 <= (dt.date.fromisoformat(date) - dt.date.fromisoformat(m["date"])).days <= 7:
+                moved[int(m["pid"])] = m["to"]
+        except (KeyError, ValueError, TypeError):
+            pass
     inj = pb.load_injuries(date)
     specials, taken = latest_specials(date)
     now = dt.datetime.now(dt.timezone.utc)
@@ -179,7 +218,10 @@ def main(argv=None):
         st = straights(gl)
         print("  Straights 3.00-6.00 (backed, lowest rung still 3.00+; $2-3):")
         for x in st or []:
+            extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
+                               new_team=moved.get(x["pid"]) == x.get("team"))
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
+                     + "".join(f" <{e}>" for e in extra)
                      + (" thin" if x["read_edge"] < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
             print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
         if not st:

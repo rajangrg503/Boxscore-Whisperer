@@ -45,3 +45,14 @@ def test_sgm_legs_leave_out_stars_points():
     star_alt = _leg(9, "PTS", 1.7, 0.3); star_alt["th"] = 25
     role = _leg(8, "REB", 1.8, 0.1)
     assert [x["pid"] for x in tn.sgm_legs([star_line, star_alt, role])] == [8]
+
+
+def test_rule_flags_mark_karmas_rules():
+    x = _leg(1, "FG3M", 3.5, 0.12); x["opp"] = "OKC"
+    assert tn.rule_flags(x) == ["threes v OKC +11%"]
+    y = _leg(2, "AST", 4.0, 0.12); y["opp"] = "TOR"
+    assert tn.rule_flags(y, big=True) == ["big v pressure D +11%"]
+    z = _leg(3, "PTS", 4.0, 0.12); z["opp"] = "MIL"
+    assert tn.rule_flags(z, new_team=True) == ["v MIL: blowout rule, skip", "new team: $1-2"]
+    w = _leg(4, "REB", 4.0, 0.27); w["opp"] = "DEN"
+    assert tn.rule_flags(w) == ["v DEN 3.00+ rung: -31%, skip", "rebound CHECK -23%: skip"]
