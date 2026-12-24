@@ -645,7 +645,7 @@ def main(argv=None):
             new_role.update(n_)
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
         st = straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs)
-        print("  Straights 3.00-6.00 (each player's one job on his team tonight, backed, lowest rung 3.00+; $2):")
+        print("  Straights 3.00-6.00 (his job on his team tonight, backed, lowest rung 3.00+; $2):")
         for x in st or []:
             extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
                                new_team=moved.get(x["pid"]) == x.get("team"))
