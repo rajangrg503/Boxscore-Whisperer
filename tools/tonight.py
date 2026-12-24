@@ -91,16 +91,40 @@ def is_strength(stat, avgs):
     return avgs.get(key, 0) >= at_least
 
 
-def straights(legs, top=6, avgs=None):
+def team_roles(avgs_by_pid):
+    """Each active player's ONE job on his team tonight (karma, 24 Dec: shooter shoots, rebounder rebounds,
+    scorer scores): the stat he ranks highest in among tonight's active teammates. A top-3 scorer's job is
+    points, a top-2 rebounder (6+ a game) rebounds, a top-2 three-point shooter by attempts (5+ a game) shoots;
+    ties go points, then rebounds, then threes. Everyone else has no job for the straights.
+    Backtest 1 Nov-22 Dec (bar picks 3.00-6.00): his job +23% (350) v not his job -10% (652);
+    Nov +9%, Dec +44%. Points +34%, rebounds +0%, threes +42% (49 only)."""
+    known = {p: a for p, a in avgs_by_pid.items() if a}
+    rank = {}
+    for stat, key in (("PTS", "PTS"), ("REB", "REB"), ("FG3M", "FG3A")):
+        for i, p in enumerate(sorted(known, key=lambda q: -known[q][key])):
+            rank.setdefault(p, {})[stat] = i
+    jobs = {}
+    for p, r in rank.items():
+        a = known[p]
+        stat, _ = min((("PTS", r["PTS"]), ("REB", r["REB"]), ("FG3M", r["FG3M"] + 0.5)), key=lambda c: c[1])
+        ok = ((stat == "PTS" and r["PTS"] <= 2) or (stat == "REB" and r["REB"] <= 1 and a["REB"] >= 6)
+              or (stat == "FG3M" and r["FG3M"] <= 1 and a["FG3A"] >= 5))
+        jobs[p] = stat if ok else None
+    return jobs
+
+
+def straights(legs, top=6, avgs=None, jobs=None):
     """One backed over per (player, stat) at 3.00-6.00: the LOWEST backed rung still at 3.00+, only on the
-    player's strength stat (see STRENGTH), biggest edge first. Edges under +0.10 are marked thin.
+    player's strength stat (see STRENGTH) and, given `jobs` (team_roles), only his one job on the team,
+    biggest edge first. Edges under +0.10 are marked thin.
     `avgs` maps pid to season_avgs(); without it every player counts as playing to his strength."""
     avgs = avgs or {}
     lowest = {}
     for x in legs:
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in STRAIGHT_STATS
                 or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)
-                or not is_strength(x["stat"], avgs.get(x["pid"]))):
+                or not is_strength(x["stat"], avgs.get(x["pid"]))
+                or (jobs is not None and x["pid"] in jobs and jobs[x["pid"]] != x["stat"])):
             continue
         k = (x["pid"], x["stat"])
         if k not in lowest or x["th"] < lowest[k]["th"]:
@@ -271,9 +295,13 @@ def main(argv=None):
             note = f"  [vs {opp}: opponents' overs {GOOD_OPP[opp]} good]" if opp in GOOD_OPP else (
                 f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
             print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}")
+        jobs = {}
+        for t in (away, home):
+            active = {x["pid"] for x in gl if x.get("team") == t and not x.get("is_out")}
+            jobs.update(team_roles({pid: avgs_of(pid) for pid in active}))
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
-        st = straights(gl, avgs={pid: avgs_of(pid) for pid in cand})
-        print("  Straights 3.00-6.00 (his strength stat only, backed, lowest rung still 3.00+; $2):")
+        st = straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs)
+        print("  Straights 3.00-6.00 (each player's one job on his team tonight, backed, lowest rung 3.00+; $2):")
         for x in st or []:
             extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
                                new_team=moved.get(x["pid"]) == x.get("team"))
@@ -309,7 +337,7 @@ def main(argv=None):
             print("    " + "; ".join(f"{label(x)} @{x['price']} ({x['read']:.0%})" for x in b5))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
-    print("\nStraights show only the player's strength stat (scorer 15+ ppg, rebounder 7+, shooter 5+ 3PA); no assists.\n"
+    print("\nStraights show only each player's one job on his team tonight (top-3 scorer, top-2 rebounder, top-2 shooter); no assists.\n"
           "No unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
     return 0
 
