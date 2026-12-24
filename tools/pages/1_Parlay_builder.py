@@ -828,7 +828,7 @@ with threes_tab:
               "Game": r["game"],
               "v them (newest first)": " · ".join(str(m) for m in r["v_makes"]),
               "v them avg": f"{r['v_avg']:.1f} in {r['v_games']}",
-              "for another team": r["v_other_team"] or "",
+              "for another team": str(r["v_other_team"]) if r.get("v_other_team") else "",
               "This season": f"{r['season_avg']:.1f} ({r['season_att']} att)",
               "Read expects": r["expects"],
               "Best leg": leg_text(r["leg"]),
