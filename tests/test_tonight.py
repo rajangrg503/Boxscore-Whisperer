@@ -154,3 +154,16 @@ def test_paper_record_keeps_first_sighting_and_grades_it(tmp_path):
     rec = tn.job_record(folder=str(tmp_path),
                         graded=lambda d: [{"pid": 1, "stat": "PTS", "kind": "alt", "th": 20, "hit": True}])
     assert rec["straight (clean)"] == [1, 0, 3.0] and rec["straight (all)"] == [1, 0, 3.0]
+
+
+def test_in_job_filters_single_stats_but_not_combos():
+    jobs = {1: ["PTS"], "2": ["REB", "AST"]}
+    assert tn.in_job(1, "PTS", jobs) and not tn.in_job(1, "FG3M", jobs)
+    assert tn.in_job(2, "AST", jobs) and not tn.in_job(2, "PTS", jobs)
+    assert tn.in_job(1, "PRA", jobs) and tn.in_job(3, "FG3M", jobs) and tn.in_job(1, "FG3M", None)
+
+
+def test_sgm_legs_follow_the_job():
+    legs = [_leg(1, "FG3M", 1.8, 0.2), _leg(1, "PTS", 1.9, 0.1), _leg(2, "REB", 1.7, 0.15)]
+    got = tn.sgm_legs(legs, jobs={1: {"PTS"}, 2: {"REB"}})
+    assert sorted((x["pid"], x["stat"]) for x in got) == [(1, "PTS"), (2, "REB")]

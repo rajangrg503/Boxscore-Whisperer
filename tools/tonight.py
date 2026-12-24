@@ -167,13 +167,52 @@ def straights(legs, top=6, avgs=None, jobs=None):
 STAR_PTS_LINE = 22.5    # stars' points legs under 3.00 lost 18% (23% v a short-handed opponent): left out of SGMs
 
 
-def sgm_legs(legs, top=8):
+COMBO_STATS = ("PR", "PA", "RA", "PRA")
+
+
+def jobs_map(date, legs):
+    """{pid: [stats]}: every active player's jobs tonight (team_roles) plus assists for 7+ a game playmakers.
+    One rule for every tab of the builder (karma, 24 Dec: "why should I look at a game read that doesn't follow
+    the same rule"). Players under 5 games aren't in it (everything allowed for them)."""
+    season = pc_season(date)
+    cache = {}
+
+    def avgs_of(pid):
+        if pid not in cache:
+            try:
+                cache[pid] = season_avgs(pid, date, season)
+            except Exception:                            # noqa: BLE001
+                cache[pid] = None
+        return cache[pid]
+    out = {}
+    teams = {(x["game"], x.get("team")) for x in legs if x.get("team")}
+    for g, t in teams:
+        active = {x["pid"] for x in legs if x["game"] == g and x.get("team") == t and not x.get("is_out")}
+        for pid, job in team_roles({pid: avgs_of(pid) for pid in active}).items():
+            job = set(job)
+            if (avgs_of(pid) or {}).get("AST", 0) >= PLAYMAKER_AST:
+                job.add("AST")
+            out[pid] = sorted(job)
+    return out
+
+
+def in_job(pid, stat, jobs):
+    """Is this leg the player's job? Combos (PR, PA, RA, PRA) and players with no job data always pass."""
+    if stat in COMBO_STATS or jobs is None:
+        return True
+    j = jobs.get(pid, jobs.get(str(pid)))
+    return j is None or stat in j
+
+
+def sgm_legs(legs, top=8, jobs=None):
     """One backed leg per player, priced like a main line or the rung below, healthy players only.
     No stars' points legs (main points line 22.5+): backtest 1 Nov-21 Dec, -18%; the rung below didn't fix it."""
     star = {x["pid"] for x in legs if x["stat"] == "PTS" and x["kind"] == "over" and x["th"] >= STAR_PTS_LINE}
     best = {}
     for x in legs:
         if x["stat"] == "PTS" and x["pid"] in star:
+            continue
+        if not in_job(x["pid"], x["stat"], jobs):
             continue
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
                 or x.get("is_out") or x.get("dtd") or not (SGM_LO <= x["price"] <= SGM_HI)
@@ -220,12 +259,13 @@ def playmaker_legs(legs, avgs):
     return sorted(best.values(), key=lambda x: -x["read_edge"])
 
 
-def minutes_up(legs, mins, jump=3.0, top=6):
+def minutes_up(legs, mins, jump=3.0, top=6, jobs=None):
     best = {}
     for x in legs:
         m = mins.get(x["pid"])
         if (not m or m[0] - m[1] < jump or x.get("backed") != "backed" or x["kind"] not in ("alt", "over")
-                or x["stat"] not in ("REB", "AST", "FG3M") or not (1.4 <= x["price"] < 3.0)):
+                or x["stat"] not in ("REB", "AST", "FG3M") or not (1.4 <= x["price"] < 3.0)
+                or not in_job(x["pid"], x["stat"], jobs)):
             continue
         k = (x["pid"], x["stat"])
         if k not in best or x["read_edge"] > best[k]["read_edge"]:
@@ -521,7 +561,11 @@ def main(argv=None):
             print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
         if not st:
             print("    none")
-        mu = minutes_up(gl, mins)
+        jm = {p: set(j) for p, j in jobs.items()}
+        for p in jm:
+            if (avgs_of(p) or {}).get("AST", 0) >= PLAYMAKER_AST:
+                jm[p] = jm[p] | {"AST"}
+        mu = minutes_up(gl, mins, jobs=jm)
         if mu:
             print("  Minutes up (multi legs, $2):")
             for x in mu:
@@ -537,12 +581,12 @@ def main(argv=None):
             print("  Playmaker assists (multi/SGM legs, 7+ assists a game; +21% in the backtest):")
             for x in pm:
                 print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  avg {avgs_of(x['pid'])['AST']:.1f} AST")
-        sg = sgm_legs(gl)
+        sg = sgm_legs(gl, jobs=jm)
         if len(sg) >= 4:
             price = 1.0
             for x in sg:
                 price *= x["price"]
-            print(f"  SGM legs (backed, no star points; full-length SGMs lost ~77% in the backtest, ~{price:.0f}):")
+            print(f"  SGM legs (backed, his job only, no star points; full-length SGMs lost ~77% in the backtest, ~{price:.0f}):")
             print("    " + "; ".join(f"{label(x)} @{x['price']}" for x in sg))
             b5 = best_five(sg)
             p5 = 1.0

@@ -116,7 +116,8 @@ def night_data(date, stamp, fitted):
     The phone gets both ready-made in the feed."""
     if FEED_MODE:
         n = FEED["nights"][date]
-        return [dict(x) for x in n["legs"]], n.get("read", {}), n.get("threes", []), n.get("jobs", [])
+        return ([dict(x) for x in n["legs"]], n.get("read", {}), n.get("threes", []), n.get("jobs", []),
+                n.get("jobs_map"))
     import game_read as gr
     raw = pb.load_legs(date)
     night = gr.read_night(date, raw)
@@ -127,7 +128,7 @@ def night_data(date, stamp, fitted):
                      "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                               for q in r.get("players", [])},
                      "outs": pb.team_outs(raw).get(g, {}),
-                     "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night)
+                     "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night), _jobs_map(date, raw)
 
 
 def _jobs(date, raw, night):
@@ -141,14 +142,33 @@ def _jobs(date, raw, night):
         return []
 
 
+def _jobs_map(date, raw):
+    try:
+        import tonight as tn
+        return {str(k): v for k, v in tn.jobs_map(date, raw).items()}
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def in_job(pid, stat, jobs):
+    """karma, 24 Dec: every tab follows the job rule (tools/tonight.py in_job)."""
+    if jobs is None or stat in ("PR", "PA", "RA", "PRA"):
+        return True
+    j = jobs.get(str(pid))
+    return j is None or stat in j
+
+
 def legs_for(date, stamp, fitted):  # noqa: D103
     return pb._annotate([dict(x) for x in night_data(date, stamp, fitted)[0]], source_cal())
 
 
 @st.cache_data(show_spinner="Building…")
 def built(date, stamp, fitted, mode, n_legs=3, game=None, target=500.0, bonus=False, bet_return=False, loose=False,
-          reads_only=False, read_ok=True, by_adv=False):
+          reads_only=False, read_ok=True, by_adv=False, jobs_only=True):
     legs, cal, same = legs_for(date, stamp, fitted), source_cal(), pb.load_same()
+    if jobs_only:
+        jm = night_data(date, stamp, fitted)[4]
+        legs = [x for x in legs if in_job(x["pid"], x["stat"], jm)]
     if reads_only:
         legs = [x for x in legs if x.get("reads_for") and not x.get("reads_against")]
     if read_ok and not loose and not by_adv:
@@ -391,6 +411,16 @@ reads_only = st.checkbox(
          "or one of karma's own notes. Legs with a read against them (head-to-head veto, wrong stat for him) "
          "are left out. Reads order and filter the lists; they have not been shown to beat the price.")
 legs = [x for x in all_legs if x.get("reads_for") and not x.get("reads_against")] if reads_only else all_legs
+JOBS = night_data(date, stamp, fitted)[4] if all_legs else None
+jobs_only = st.checkbox(
+    "Only each player's job (scorer: points, rebounder: rebounds, shooter: threes, 7+ playmaker: assists)",
+    value=True, key="pb_jobs_only",
+    help="karma, 24 Dec: shooter shoots, rebounder rebounds, scorer scores. Every tab follows it: legs that ask a "
+         "player to do what he isn't known for are left out. Backtest 1 Nov-22 Dec, backed straights at the bar: "
+         "in his job +17% (480) v not -13% (522). Combos (PR, PA, RA, PRA) aren't filtered.")
+if not jobs_only:
+    JOBS = None
+legs = [x for x in legs if in_job(x["pid"], x["stat"], JOBS)]
 with_edge = sum(1 for x in all_legs if x["kind"] == "alt" and (x.get("read_edge") or -1) >= 0)
 read_ok = st.checkbox(
     f"Only use legs our read rates at or above Sportsbet's price ({with_edge} of them tonight)", value=True,
@@ -534,6 +564,7 @@ if not NO_PRICES:
         reads_now = game_reads(date, stamp, fitted)
         card = _gr.tonight_card(reads_now, all_legs, stats=("REB", "FG3M", "AST", "PTS") if add_pa else ("REB", "FG3M"),
                                 top=int(card_top), skip_pids=BET_PIDS, include_more=add_more)
+        card = [k for k in card if in_job(k.get("pid"), k["stat"], JOBS)]
         if not card:
             st.info("Nothing on tonight's card yet: no backed rebound or threes pick at 1.40 or longer. "
                     "Press Update everything closer to tip, or tick points and assists.")
@@ -587,7 +618,7 @@ with read_tab:
                    + ("Games already at your slip limit and players you've already bet tonight are left out. "
                       if not FEED_MODE else "On the phone your placed bets can't be seen, so check the slip limits. ")
                    + "Big-favourite and opponent rules aren't checked here.")
-        likely = pb.likely_to_land(all_legs, PLACED, BET_PIDS)
+        likely = pb.likely_to_land([x for x in all_legs if in_job(x["pid"], x["stat"], JOBS)], PLACED, BET_PIDS)
         if likely:
             st.dataframe(
                 [{"Leg": pb.leg_label(x), "Game": x["game"], "Price": round(x["price"], 2),
@@ -617,6 +648,7 @@ with read_tab:
         if r["shape"]:
             with st.expander("How this game is decided (team v team)", expanded=True):
                 st.text("\n".join(line.strip() for line in r["shape"]))
+        r = dict(r, picks=[k for k in r["picks"] if in_job(k.get("pid"), k["stat"], JOBS)])
         all_picks = r["picks"]
         hide_short = st.checkbox(
             "Hide picks the price is too short for", value=False, key="pb_read_hide_short_off",
@@ -846,7 +878,7 @@ with check_tab:
 with ladder_tab:
     st.caption("Singles near 2.00 (and two-game pairs when they beat a single, which is rare). Every single in this "
                "band costs about the same, so they're ordered by the player's own record at the line.")
-    render_ranked(built(date, stamp, fitted, "ladder", reads_only=reads_only, read_ok=read_ok), "lad", legs, dict(purpose="single", lo=1.9, hi=2.15))
+    render_ranked(built(date, stamp, fitted, "ladder", reads_only=reads_only, read_ok=read_ok, jobs_only=jobs_only), "lad", legs, dict(purpose="single", lo=1.9, hi=2.15))
 
 PLAY_HELP = ("For playing around, not for betting: any stat (combos and threes too), any player averaging 20+ "
              "minutes, and no limit on legs from one team.")
@@ -872,7 +904,7 @@ with long_tab:
     st.caption("Rungs at 2.0–3.6 spread evenly over the night's games (the price band that gives up least). "
                "With more legs than games, each game takes two or more. Each slip uses different players.")
     ranked = built(date, stamp, fitted, "longshot", n_legs=n_long, bonus=long_bonus, bet_return=long_return,
-                   loose=long_loose, reads_only=reads_only, read_ok=read_ok, by_adv=long_adv)
+                   loose=long_loose, reads_only=reads_only, read_ok=read_ok, by_adv=long_adv, jobs_only=jobs_only)
     shown_legs(ranked, n_long)
     render_ranked(ranked, "lon", legs, dict(purpose="multi", lo=2.0, hi=3.6, loose=long_loose),
                   stake="bonus" if long_bonus else "cash", bet_return=long_return)
@@ -889,7 +921,7 @@ with sgm_tab:
     st.caption("One leg per player, single stats, at most half the legs from one team (teammates' scoring legs "
                "work against each other). The price shown is an estimate, 0.96 × the product of the legs.")
     ranked = built(date, stamp, fitted, "sgm", n_legs=n_sgm, game=sgm_game, bet_return=sgm_return, loose=sgm_loose,
-                   reads_only=reads_only, read_ok=read_ok)
+                   reads_only=reads_only, read_ok=read_ok, jobs_only=jobs_only)
     shown_legs(ranked, n_sgm)
     render_ranked(ranked, "sgm", legs, dict(purpose="sgm", lo=1.1 if sgm_loose else 1.25, hi=6.0 if sgm_loose else 3.6,
                                            loose=sgm_loose, same_game=True), bet_return=sgm_return)
@@ -899,11 +931,11 @@ with big_tab:
                               value=500, format_func=lambda v: f"{v:,}")
     st.caption("The cheapest route to a big price: the legs that give up least per unit of odds, one per team. "
                "It is still a lottery ticket.")
-    render_ranked(built(date, stamp, fitted, "big", target=float(target), reads_only=reads_only, read_ok=read_ok), "big", legs, dict(purpose="multi", lo=1.8, hi=3.6))
+    render_ranked(built(date, stamp, fitted, "big", target=float(target), reads_only=reads_only, read_ok=read_ok, jobs_only=jobs_only), "big", legs, dict(purpose="multi", lo=1.8, hi=3.6))
 
 with bonus_tab:
     st.caption("The slips that turn $1 of bonus bet into the most cash on average.")
-    render_ranked(built(date, stamp, fitted, "bonus", reads_only=reads_only, read_ok=read_ok), "bon", legs, dict(purpose="multi", lo=2.0, hi=6.0), stake="bonus")
+    render_ranked(built(date, stamp, fitted, "bonus", reads_only=reads_only, read_ok=read_ok, jobs_only=jobs_only), "bon", legs, dict(purpose="multi", lo=2.0, hi=6.0), stake="bonus")
 
 
 @st.cache_data(show_spinner="Grading the saved nights…")
