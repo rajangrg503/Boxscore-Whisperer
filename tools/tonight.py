@@ -161,11 +161,34 @@ def out_pids(legs, team):
     return [_NAME_PID[fold(n)] for n in names if fold(n) in _NAME_PID]
 
 
+PUTBACKS_MIN = 1.0      # putback possessions a game for a rebounding job (positions for rebounds on purpose)
+_PLAYTYPES = {}
+
+
+def putbacks_pg(pid, season):
+    """His putback possessions a game this season (NBA play types, data/playtypes/<season>.json, written by
+    tools/fetch_playtypes.py on the Mac), or None when unknown."""
+    if season not in _PLAYTYPES:
+        try:
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "playtypes",
+                                f"{season}.json")
+            _PLAYTYPES[season] = json.load(open(path))
+        except (OSError, ValueError):
+            _PLAYTYPES[season] = {}
+    p = _PLAYTYPES[season].get(str(pid))
+    if not p or not p.get("gp"):
+        return None
+    return (p.get("OffRebound") or {}).get("poss", 0) / p["gp"]
+
+
 def team_jobs(legs, team, date, avgs_of):
     """(jobs, new_role) for one team tonight: jobs from his CURRENT role (role_avgs: his games without tonight's
     key absentee); new_role = {pid: stats} that are his job now but weren't on his season averages.
     Backtest 1 Nov-22 Dec, bar straights: role jobs +16.5% (495) v season jobs +16.3% (476); the picks the
-    role adds -9.7% (39) at the closing price (the market catches up: bet early), the picks it drops -39.5% (20)."""
+    role adds -9.7% (39) at the closing price (the market catches up: bet early), the picks it drops -39.5% (20).
+    A rebounding job also needs 1+ putback possessions a game (NBA play types), when known: job rebounds at the
+    bar, putbacks 1+ +6.2% (119) v under 1.2 -31% (63); Nov -29% and Dec -38% for the low-putback group.
+    Dyson 1.23, Ausar 1.41 keep it; Flemings 0.45, Naz Reid 0.79 don't."""
     season = pc_season(date)
     active = {x["pid"] for x in legs if x.get("team") == team and not x.get("is_out")}
     outs = out_pids(legs, team)
@@ -177,6 +200,11 @@ def team_jobs(legs, team, date, avgs_of):
             role[pid] = avgs_of(pid)
     jobs = team_roles(role)
     old = team_roles({pid: avgs_of(pid) for pid in active})
+    for j in (jobs, old):          # karma, 24 Dec: Dyson and Ausar rebound on purpose; Flemings' fall to him
+        for pid, job in j.items():
+            pb_ = putbacks_pg(pid, season)
+            if "REB" in job and pb_ is not None and pb_ < PUTBACKS_MIN:
+                j[pid] = set(job) - {"REB"}
     new_role = {p: set(j) - set(old.get(p) or ()) for p, j in jobs.items() if set(j) - set(old.get(p) or ())}
     return jobs, new_role
 

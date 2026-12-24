@@ -180,3 +180,9 @@ def test_role_avgs_use_games_without_the_key_absentee():
     assert round(avgs["PTS"]) == 18 and note.startswith("without 2 (4 games)")
     season, _ = tn.role_avgs(1, "2026-12-20", "2026-27", [], rows_for=lambda pid, s: rows[pid])
     assert round(season["PTS"], 1) == round((8 * 8 + 4 * 18) / 12, 1)
+
+
+def test_rebounding_job_needs_putbacks_when_known(monkeypatch):
+    monkeypatch.setattr(tn, "_PLAYTYPES", {"2026-27": {"1": {"gp": 10, "OffRebound": {"poss": 3}},
+                                                       "2": {"gp": 10, "OffRebound": {"poss": 14}}}})
+    assert round(tn.putbacks_pg(1, "2026-27"), 1) == 0.3 and tn.putbacks_pg(3, "2026-27") is None
