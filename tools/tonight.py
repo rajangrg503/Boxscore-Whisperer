@@ -207,13 +207,13 @@ def rebounder_legs(legs, jobs, top=4):
 
 def playmaker_legs(legs, avgs):
     """Assists for real playmakers (7+ a game: Jokic, Trae, Harden types) as multi/SGM legs at 1.50-3.00,
-    backed only, one per player (the backed rung priced nearest 2.0). As 3.00+ straights they were mixed,
+    backed at the bar (+0.10, as rebounder legs), one per player (the backed rung priced nearest 2.0). As 3.00+ straights they were mixed,
     so they're never straights. Backtest 1 Nov-22 Dec; karma, 24 Dec."""
     best = {}
     for x in legs:
         a = avgs.get(x["pid"])
         if (x["stat"] != "AST" or x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x.get("is_out")
-                or not (1.5 <= x["price"] <= 3.0) or not a or a.get("AST", 0) < PLAYMAKER_AST):
+                or not (1.5 <= x["price"] <= 3.0) or x["read_edge"] < 0.10 or not a or a.get("AST", 0) < PLAYMAKER_AST):
             continue
         if x["pid"] not in best or abs(x["price"] - 2.0) < abs(best[x["pid"]]["price"] - 2.0):
             best[x["pid"]] = x
@@ -297,6 +297,69 @@ def pc_season(date):
     return pc.season_of(dt.date.fromisoformat(date))
 
 
+FAR_RUNG = 1.25
+FAR_NOTE = "rung 25%+ over his average: +13% v +43% closer"
+# Job points at the bar by rung / season average: up to 1.25x +43% (130), above +13% (114; 1.25-1.4x -1%).
+# Still positive, so a note, not a skip: prefer the closer rung when both are on the screen.
+
+
+def far_rung(x, av):
+    """A points rung more than 25% above his season average (Luka 40+ on 36.5 is fine, Murray 30+ on 25.6 isn't)."""
+    return bool(x["stat"] == "PTS" and av and av.get("PTS") and x["th"] > FAR_RUNG * av["PTS"])
+
+
+JOBS_LOG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "journal", "jobs_log")
+
+
+def log_jobs(date, rows, now=None, folder=None):
+    """Paper record (karma, 24 Dec): every Jobs pick the first time it shows for a night, at the price then.
+    journal/jobs_log/<US date>.json; later sightings only update last_price. Graded by job_record()."""
+    folder = folder or JOBS_LOG
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{date}.json")
+    try:
+        seen = json.load(open(path))
+    except (OSError, ValueError):
+        seen = {}
+    now = now or dt.datetime.now(ZoneInfo("Australia/Sydney")).isoformat(timespec="minutes")
+    for r in rows:
+        k = f"{r['pid']}|{r['stat']}|{r['kind']}|{r['pick']}"
+        if k in seen:
+            seen[k]["last_price"] = r["price"]
+            continue
+        seen[k] = {"first_seen": now, "game": r["game"], "player": r["player"], "pid": r["pid"], "stat": r["stat"],
+                   "kind": r["kind"], "pick": r["pick"], "th": r.get("th"), "leg_kind": r.get("leg_kind"),
+                   "price": r["price"], "last_price": r["price"], "edge": round(r["edge"], 4), "flags": r["flags"]}
+    json.dump(seen, open(path, "w"), indent=1)
+    return seen
+
+
+def job_record(folder=None, graded=None):
+    """Grade the paper record against finished nights: {group: [won, lost, profit per $1 staked]}.
+    Groups: straights (clean = no thin/skip flag), straights (all), rebounder legs, playmaker legs."""
+    import parlay_builder as pb
+    folder = folder or JOBS_LOG
+    graded = graded or pb.graded_night
+    out = {}
+    for f in sorted(glob.glob(os.path.join(folder, "*.json"))):
+        date = os.path.basename(f)[:10]
+        try:
+            res = {(x["pid"], x["stat"], x["kind"], float(x["th"])): x for x in graded(date) if "hit" in x and not x.get("push")}
+        except Exception:                                # noqa: BLE001 -- night not finished yet
+            continue
+        for e in json.load(open(f)).values():
+            x = res.get((e["pid"], e["stat"], e.get("leg_kind"), float(e["th"]))) if e.get("th") is not None else None
+            if not x:
+                continue
+            groups = [e["kind"]] if e["kind"] != "straight" else ["straight (all)"] + (
+                [] if any(fl == "thin" or "skip" in fl for fl in e["flags"]) else ["straight (clean)"])
+            for g in groups:
+                w = out.setdefault(g, [0, 0, 0.0])
+                w[0 if x["hit"] else 1] += 1
+                w[2] += (e["price"] - 1) if x["hit"] else -1
+    return out
+
+
 def job_rows(date, legs, night):
     """The screen's straights and playmaker legs as table rows, for the Parlay builder's Jobs tab and the
     phone feed. `legs` must already carry the read (game_read.annotate_legs)."""
@@ -336,26 +399,31 @@ def job_rows(date, legs, night):
             flags = rule_flags(x, new_team=moved.get(x["pid"]) == x.get("team"))
             if x["stat"] == "FG3M" and (main_line(gl, x["pid"], "FG3M") or 0) >= THREES_MAIN_SKIP:
                 flags.append("main threes line 3.5+: -36%, skip")
+            if far_rung(x, av):
+                flags.append(FAR_NOTE)
             if x.get("dtd"):
                 flags.append("day-to-day")
             if x["read_edge"] >= 0.25:
                 flags.append("CHECK")
-            if x["read_edge"] < 0.10:
+            if round(x["read_edge"], 2) < 0.10:
                 flags.append("thin")
             rows.append({"kind": "straight", "game": g, "player": x["player"], "pid": x["pid"], "stat": x["stat"],
-                         "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
+                         "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
+                         "edge": x["read_edge"],
                          "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in rebounder_legs(gl, jobs):
             av = avgs_of(x["pid"])
             rows.append({"kind": "rebounder", "game": g, "player": x["player"], "pid": x["pid"], "stat": "REB",
-                         "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
+                         "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
+                         "edge": x["read_edge"],
                          "job": "rebounder leg +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"}):
             av = avgs_of(x["pid"])
             rows.append({"kind": "playmaker", "game": g, "player": x["player"], "pid": x["pid"], "stat": "AST",
-                         "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
+                         "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
+                         "edge": x["read_edge"],
                          "job": "playmaker +21%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
     return rows
@@ -365,7 +433,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")
     ap.add_argument("--game", default=None, help="one game, e.g. HOU@MEM")
+    ap.add_argument("--record", action="store_true", help="the Jobs picks' paper record so far")
     a = ap.parse_args(argv)
+    if a.record:
+        rec = job_record()
+        if not rec:
+            print("No finished nights in the Jobs paper record yet (journal/jobs_log).")
+        for g, (w, lost, profit) in sorted(rec.items()):
+            n = w + lost
+            print(f"  {g:18s} {w}-{lost}  ({w / n:.0%})  {profit / n:+.1%} per $1 over {n}")
+        return 0
     date = a.date or us_today()
 
     import parlay_builder as pb
@@ -434,10 +511,12 @@ def main(argv=None):
             av = avgs_of(x["pid"])
             if x["stat"] == "FG3M" and (main_line(gl, x["pid"], "FG3M") or 0) >= THREES_MAIN_SKIP:
                 extra.append("main threes line 3.5+: -36%, skip")
+            if far_rung(x, av):
+                extra.append(FAR_NOTE)
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
                      + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)
-                     + (" thin" if x["read_edge"] < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
+                     + (" thin" if round(x["read_edge"], 2) < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
             print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
             print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
         if not st:
@@ -473,6 +552,11 @@ def main(argv=None):
             print("    " + "; ".join(f"{label(x)} @{x['price']} ({x['read']:.0%})" for x in b5))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
+    if not a.game:
+        try:
+            log_jobs(date, job_rows(date, legs, night))
+        except Exception:                                # noqa: BLE001 -- the paper record never blocks the screen
+            pass
     print("\nStraights show only each player's one job on his team tonight (top-3 scorer, top-2 rebounder, top-2 shooter); no assists.\n"
           "No unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
     return 0

@@ -651,6 +651,7 @@ def build_feed(dates=None, path=FEED_PATH):
                 threes = gr.threes_table(night, legs)
                 import tonight as tn
                 jobs = tn.job_rows(d, legs, night)
+                tn.log_jobs(d, jobs)
             except Exception:                          # noqa: BLE001 -- the builder still publishes without the read
                 pass
             nights[d] = {"has_slate": has_slate(d), "read": read, "threes": threes, "jobs": jobs,

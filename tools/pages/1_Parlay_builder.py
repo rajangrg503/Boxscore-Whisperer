@@ -134,7 +134,9 @@ def _jobs(date, raw, night):
     """tools/tonight.py's straights by job (karma, 24 Dec): the Jobs tab."""
     try:
         import tonight as tn
-        return tn.job_rows(date, raw, night)
+        rows = tn.job_rows(date, raw, night)
+        tn.log_jobs(date, rows)
+        return rows
     except Exception:                                    # noqa: BLE001 -- the rest of the page still works
         return []
 

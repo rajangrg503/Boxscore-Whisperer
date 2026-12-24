@@ -139,3 +139,18 @@ def test_main_line_reads_the_over_line():
     legs = [_leg(1, "FG3M", 1.8, 0, kind="over"), _leg(1, "FG3M", 4.0, 0)]
     legs[0]["th"] = 3.5
     assert tn.main_line(legs, 1, "FG3M") == 3.5 and tn.main_line(legs, 2, "FG3M") is None
+
+
+def test_far_rung_marks_points_rungs_well_above_his_average():
+    x = _leg(1, "PTS", 4.0, 0.12); x["th"] = 30
+    assert tn.far_rung(x, {"PTS": 22}) and not tn.far_rung(x, {"PTS": 26})
+
+
+def test_paper_record_keeps_first_sighting_and_grades_it(tmp_path):
+    row = {"game": "A@B", "player": "P1", "pid": 1, "stat": "PTS", "kind": "straight", "pick": "P1 PTS 20+",
+           "th": 20, "leg_kind": "alt", "price": 4.0, "edge": 0.12, "flags": []}
+    tn.log_jobs("2026-12-20", [row], now="t1", folder=str(tmp_path))
+    tn.log_jobs("2026-12-20", [dict(row, price=3.5)], now="t2", folder=str(tmp_path))
+    rec = tn.job_record(folder=str(tmp_path),
+                        graded=lambda d: [{"pid": 1, "stat": "PTS", "kind": "alt", "th": 20, "hit": True}])
+    assert rec["straight (clean)"] == [1, 0, 3.0] and rec["straight (all)"] == [1, 0, 3.0]
