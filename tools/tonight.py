@@ -91,6 +91,7 @@ def is_strength(stat, avgs):
     return avgs.get(key, 0) >= at_least
 
 
+PLAYMAKER_AST = 7.0     # elite playmakers: assists legs at 1.50-3.00 returned +21% (97), +23% at the bar (47)
 THREE_SHARE = 0.35   # threes only for players who get 35%+ of their points from threes (karma: Luka/Murray yes, SGA no)
 # Backtest, backed threes straights 3.00-6.00: under 25% of points from threes -41% (37); 35-45% at the bar +19% (29);
 # 45%+ at the bar +25% (95). Scorers' threes at the bar -8% (48), so a scorer's job stays points.
@@ -106,6 +107,9 @@ def team_roles(avgs_by_pid):
     scorer scores): the stat he ranks highest in among tonight's active teammates. A top-3 scorer's job is
     points, a top-2 rebounder (6+ a game) rebounds, a top-2 three-point shooter by attempts (5+ a game) shoots;
     a player who does two of these well (Sengun, KAT, Avdija) keeps both (karma, 24 Dec). Others: no job.
+    A pass-first guard (7+ assists, under 20 points: Davion Mitchell, Trae, Giddey) never gets threes:
+    "we can't ask him to deviate from what he's known for" (karma). His threes straights: -43% (14);
+    his assists show as playmaker legs instead.
     Multi-job version, bar picks 3.00-6.00: in his jobs +17% (480) v not -13% (522); Nov +8%, Dec +29%.
     Scorer-rebounders: points +38% (79), rebounds +1% (83). Scorer-shooters: threes +22% (50).
     Backtest 1 Nov-22 Dec (bar picks 3.00-6.00): his job +23% (350) v not his job -10% (652);
@@ -123,7 +127,8 @@ def team_roles(avgs_by_pid):
             job.add("PTS")
         if r["REB"] <= 1 and a["REB"] >= 6:
             job.add("REB")
-        if r["FG3M"] <= 1 and a["FG3A"] >= 5 and three_share(a) >= THREE_SHARE:
+        if (r["FG3M"] <= 1 and a["FG3A"] >= 5 and three_share(a) >= THREE_SHARE
+                and not (a.get("AST", 0) >= PLAYMAKER_AST and a["PTS"] < 20)):
             job.add("FG3M")
         jobs[p] = job
     return jobs
@@ -172,6 +177,23 @@ def best_five(sgm, n=4):
     """The n SGM legs most likely to land (highest read). Fewer legs land far more often:
     4 legs at ~65% each all land ~1 in 5, 7 legs ~1 in 20 (karma, 19 Dec: only the 4-leg Cavs SGM cashed)."""
     return sorted(sgm, key=lambda x: -(x.get("read") or 0))[:n]
+
+
+
+
+def playmaker_legs(legs, avgs):
+    """Assists for real playmakers (7+ a game: Jokic, Trae, Harden types) as multi/SGM legs at 1.50-3.00,
+    backed only, one per player (the backed rung priced nearest 2.0). As 3.00+ straights they were mixed,
+    so they're never straights. Backtest 1 Nov-22 Dec; karma, 24 Dec."""
+    best = {}
+    for x in legs:
+        a = avgs.get(x["pid"])
+        if (x["stat"] != "AST" or x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x.get("is_out")
+                or not (1.5 <= x["price"] <= 3.0) or not a or a.get("AST", 0) < PLAYMAKER_AST):
+            continue
+        if x["pid"] not in best or abs(x["price"] - 2.0) < abs(best[x["pid"]]["price"] - 2.0):
+            best[x["pid"]] = x
+    return sorted(best.values(), key=lambda x: -x["read_edge"])
 
 
 def minutes_up(legs, mins, jump=3.0, top=6):
@@ -338,6 +360,11 @@ def main(argv=None):
             for x in mu:
                 m = mins[x["pid"]]
                 print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%}  min {m[0]:.0f} v {m[1]:.0f}")
+        pm = playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"})
+        if pm:
+            print("  Playmaker assists (multi/SGM legs, 7+ assists a game; +21% in the backtest):")
+            for x in pm:
+                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  avg {avgs_of(x['pid'])['AST']:.1f} AST")
         sg = sgm_legs(gl)
         if len(sg) >= 4:
             price = 1.0

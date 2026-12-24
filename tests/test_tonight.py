@@ -108,3 +108,19 @@ def test_threes_job_needs_points_from_threes():
     jobs = tn.team_roles({1: sga_type, 2: pure, 3: big, 4: scorer, 5: scorer2})
     assert jobs[2] == {"FG3M"} and jobs[1] == set()
     assert round(tn.three_share(pure), 2) == 0.71
+
+
+def test_playmaker_assists_only_for_7_plus_at_short_prices():
+    a = _leg(1, "AST", 1.9, 0.10); a["th"] = 8
+    b = _leg(1, "AST", 3.4, 0.15); b["th"] = 11          # too long a price
+    c = _leg(2, "AST", 1.8, 0.12)                        # 5-a-game passer: no
+    got = tn.playmaker_legs([a, b, c], {1: {"AST": 8.4}, 2: {"AST": 5.0}})
+    assert [(x["pid"], x["price"]) for x in got] == [(1, 1.9)]
+
+
+def test_pass_first_guard_never_gets_threes():
+    davion = {"PTS": 15.4, "REB": 2.6, "AST": 8.9, "FG3M": 2.0, "FG3A": 5.0, "MIN": 35}
+    wing = {"PTS": 9, "REB": 4, "AST": 2, "FG3M": 1.0, "FG3A": 3.0, "MIN": 25}
+    big = {"PTS": 20, "REB": 9, "AST": 3, "FG3M": 0.1, "FG3A": 0.3, "MIN": 33}
+    jobs = tn.team_roles({1: davion, 2: wing, 3: big})
+    assert "FG3M" not in jobs[1] and "PTS" in jobs[1]
