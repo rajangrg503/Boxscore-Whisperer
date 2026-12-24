@@ -61,7 +61,7 @@ def test_page_opens_and_builds_every_tab(page):
     at = page.run()
     assert not at.exception
     assert at.title[0].value == "Parlay builder"
-    assert [t.label for t in at.tabs] == ["Tonight's card", "Game read", "RA", "Threes v them", "Check a slip", "Ladder",
+    assert [t.label for t in at.tabs] == ["Jobs", "Tonight's card", "Game read", "RA", "Threes v them", "Check a slip", "Ladder",
                                           "Longshot", "Same-game multi", "Big ticket", "Bonus bet", "Scoreboard"]
     assert len(at.dataframe) >= 5                       # built slips are on the page
     assert any("expected return" in m.value for m in at.markdown)
@@ -234,11 +234,11 @@ def test_update_button_runs_the_steps_and_reports_them(page, monkeypatch, tmp_pa
 def test_tonights_card_keeps_to_rebounds_and_threes_unless_asked(page):
     """karma, 16 Dec 2026: a card that applies our rules, so he can choose without Claude."""
     at = page.run()
-    card = at.tabs[0]
+    card = at.tabs[1]
     assert any("Nothing on tonight's card" in i.value for i in card.info)     # the only backed pick is points
     next(c for c in at.checkbox if c.key == "pb_card_pa").check().run()
     assert not at.exception
-    rows = at.tabs[0].dataframe[0].value
+    rows = at.tabs[1].dataframe[0].value
     assert list(rows["Pick"]) == ["P0AAA0 20+ points"]                        # the AST pick isn't backed (-20%)
     assert rows["Stake"].iloc[0].startswith("$3 on 20+")
 
@@ -246,7 +246,7 @@ def test_tonights_card_keeps_to_rebounds_and_threes_unless_asked(page):
 def test_ra_tab_opens(page):
     at = page.run()
     assert not at.exception
-    assert any("No RA line" in i.value for i in at.tabs[2].info)
+    assert any("No RA line" in i.value for i in at.tabs[3].info)
 
 
 def test_scoreboard_shows_the_weekly_review(page, monkeypatch):

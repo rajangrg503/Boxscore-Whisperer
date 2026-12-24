@@ -273,6 +273,64 @@ def pc_season(date):
     return pc.season_of(dt.date.fromisoformat(date))
 
 
+def job_rows(date, legs, night):
+    """The screen's straights and playmaker legs as table rows, for the Parlay builder's Jobs tab and the
+    phone feed. `legs` must already carry the read (game_read.annotate_legs)."""
+    import game_read as gr
+    season = pc_season(date)
+    mins = {p["pid"]: (p["minutes"], p["usual_minutes"]) for r in night.values() for p in r["players"]}
+    try:
+        allows, kind = gr.opponent_allows(season)
+    except Exception:                                    # noqa: BLE001
+        allows, kind = {}, (lambda pid: None)            # noqa: E731
+    moved = {}
+    for m in gr.roster_moves():
+        try:
+            if 0 <= (dt.date.fromisoformat(date) - dt.date.fromisoformat(m["date"])).days <= 7:
+                moved[int(m["pid"])] = m["to"]
+        except (KeyError, ValueError, TypeError):
+            pass
+    cache = {}
+
+    def avgs_of(pid):
+        if pid not in cache:
+            try:
+                cache[pid] = season_avgs(pid, date, season)
+            except Exception:                            # noqa: BLE001
+                cache[pid] = None
+        return cache[pid]
+    rows = []
+    for g in sorted({x["game"] for x in legs}):
+        gl = [x for x in legs if x["game"] == g]
+        jobs = {}
+        for t in g.split("@"):
+            active = {x["pid"] for x in gl if x.get("team") == t and not x.get("is_out")}
+            jobs.update(team_roles({pid: avgs_of(pid) for pid in active}))
+        cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
+        for x in straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs):
+            av = avgs_of(x["pid"])
+            flags = rule_flags(x, new_team=moved.get(x["pid"]) == x.get("team"))
+            if x["stat"] == "FG3M" and av and av["FG3A"] >= 7:
+                flags.append("7+ 3PA: priced right, -15%")
+            if x.get("dtd"):
+                flags.append("day-to-day")
+            if x["read_edge"] >= 0.25:
+                flags.append("CHECK")
+            if x["read_edge"] < 0.10:
+                flags.append("thin")
+            rows.append({"kind": "straight", "game": g, "player": x["player"], "pid": x["pid"], "stat": x["stat"],
+                         "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
+                         "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
+                         "why": why(x, av, mins.get(x["pid"]), allows, kind)})
+        for x in playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"}):
+            av = avgs_of(x["pid"])
+            rows.append({"kind": "playmaker", "game": g, "player": x["player"], "pid": x["pid"], "stat": "AST",
+                         "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
+                         "job": "playmaker +21%", "flags": ["day-to-day"] if x.get("dtd") else [],
+                         "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
+    return rows
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")

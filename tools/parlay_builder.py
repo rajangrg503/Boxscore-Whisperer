@@ -636,7 +636,7 @@ def build_feed(dates=None, path=FEED_PATH):
     for d in dates or coming_nights():
         legs = load_legs(d)
         if legs:
-            read, threes = {}, []
+            read, threes, jobs = {}, [], []
             try:
                 import game_read as gr
                 night = gr.read_night(d, legs)
@@ -649,9 +649,11 @@ def build_feed(dates=None, path=FEED_PATH):
                             "outs": team_outs(legs).get(g, {}),
                             "sgm": sgm.get(g)} for g, r in night.items()}
                 threes = gr.threes_table(night, legs)
+                import tonight as tn
+                jobs = tn.job_rows(d, legs, night)
             except Exception:                          # noqa: BLE001 -- the builder still publishes without the read
                 pass
-            nights[d] = {"has_slate": has_slate(d), "read": read, "threes": threes,
+            nights[d] = {"has_slate": has_slate(d), "read": read, "threes": threes, "jobs": jobs,
                          "legs": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in x.items()
                                    if k not in _FEED_DROP} for x in legs]}
     feed = {"made_at": dt.datetime.now(ZoneInfo("Australia/Sydney")).isoformat(timespec="minutes"),
