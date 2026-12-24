@@ -133,3 +133,9 @@ def test_rebounder_legs_only_for_the_rebounding_job_at_the_bar():
     d = _leg(3, "REB", 1.9, 0.05)                       # under the bar
     got = tn.rebounder_legs([a, b, c, d], {1: {"REB"}, 2: {"PTS"}, 3: {"REB"}})
     assert [(x["pid"], x["price"]) for x in got] == [(1, 1.9)]
+
+
+def test_main_line_reads_the_over_line():
+    legs = [_leg(1, "FG3M", 1.8, 0, kind="over"), _leg(1, "FG3M", 4.0, 0)]
+    legs[0]["th"] = 3.5
+    assert tn.main_line(legs, 1, "FG3M") == 3.5 and tn.main_line(legs, 2, "FG3M") is None

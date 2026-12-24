@@ -64,7 +64,7 @@ def us_today():
 # Backtests 1 Nov-22 Dec 2026 (47 nights, lowest backed rung at 3.00-6.00, edge +0.10 or more):
 # the player's STRENGTH stat +11.5% (508 picks) v not his strength -8.7% (773); held in Nov and Dec and the
 # last 10 nights. Scorers' points +29%, rebounders' rebounds +4%, shooters' threes +17%; assists lost even for
-# playmakers (-13%). Threes by attempts: 5-7 a game +12%, 7+ -15%; job threes at the bar: 5-7 3PA +63% (29), 7+ -18% (37): skipped.
+# playmakers (-13%). Threes by attempts: 5-7 a game +12%, 7+ -15%; see THREES_MAIN_SKIP for the rule in use.
 # karma, 24 Dec: "shooter shoots, rebounder rebounds, scorer scores". claude/strength-filter-backtest-2026-12-24.md
 STRENGTH = {"FG3M": ("FG3A", 5.0), "REB": ("REB", 7.0), "AST": ("AST", 5.0), "PTS": ("PTS", 15.0)}
 STRENGTH_MIN_GAMES = 5
@@ -100,6 +100,17 @@ THREE_SHARE = 0.35   # threes only for players who get 35%+ of their points from
 def three_share(a):
     """Share of his points that come from threes."""
     return 3 * a.get("FG3M", 0) / max(a.get("PTS", 0), 1)
+
+
+THREES_MAIN_SKIP = 3.5
+# karma, 24 Dec: "choose a shooter like Martin or Joe, not Curry whose 4 threes is like 1.80". Job threes
+# 3.00-6.00 by the player's main threes line: o2.5 +32% (115; at the bar +30%, 44), o3.5+ -36% (47; at the bar
+# -58%, 8), o1.5 or lower -17% (37). Replaces the 7+ attempts rule, which caught Isaiah Joe.
+
+
+def main_line(legs, pid, stat):
+    """The player's main over/under line in a stat tonight, or None."""
+    return next((x["th"] for x in legs if x["pid"] == pid and x["stat"] == stat and x["kind"] == "over"), None)
 
 
 def team_roles(avgs_by_pid):
@@ -323,8 +334,8 @@ def job_rows(date, legs, night):
         for x in straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs):
             av = avgs_of(x["pid"])
             flags = rule_flags(x, new_team=moved.get(x["pid"]) == x.get("team"))
-            if x["stat"] == "FG3M" and av and av["FG3A"] >= 7:
-                flags.append("7+ 3PA gunner: -18% at the bar, skip")
+            if x["stat"] == "FG3M" and (main_line(gl, x["pid"], "FG3M") or 0) >= THREES_MAIN_SKIP:
+                flags.append("main threes line 3.5+: -36%, skip")
             if x.get("dtd"):
                 flags.append("day-to-day")
             if x["read_edge"] >= 0.25:
@@ -421,8 +432,8 @@ def main(argv=None):
             extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
                                new_team=moved.get(x["pid"]) == x.get("team"))
             av = avgs_of(x["pid"])
-            if x["stat"] == "FG3M" and av and av["FG3A"] >= 7:
-                extra.append("7+ 3PA gunner: -18% at the bar, skip")
+            if x["stat"] == "FG3M" and (main_line(gl, x["pid"], "FG3M") or 0) >= THREES_MAIN_SKIP:
+                extra.append("main threes line 3.5+: -36%, skip")
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
                      + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)

@@ -738,8 +738,8 @@ with jobs_tab:
                "rebounds, a top-2 shooter who gets 35%+ of his points from threes gets threes; a player who does two "
                "well keeps both; pass-first guards never get threes. Backed straights at 3.00-6.00, lowest rung. "
                "Backtest 1 Nov-22 Dec: in his job +17% (480) v not -13% (522). Playmaker assists (7+ a game) are "
-               "multi/SGM legs at 1.50-3.00 (+21%), rebounders' rebounds too (+10%). Threes for 7+ attempt gunners "
-               "are skipped (-18% at the bar). Same as `python3 tools/tonight.py` on the Mac.")
+               "multi/SGM legs at 1.50-3.00 (+21%), rebounders' rebounds too (+10%). Threes for stars whose main threes "
+               "line is 3.5+ (Curry) are skipped (-36%): role shooters on o2.5 lines made +32%. Same as `python3 tools/tonight.py` on the Mac.")
     jrows = night_data(date, stamp, fitted)[3]
     j_games = ["All games"] + sorted({r["game"] for r in jrows})
     j_game = st.selectbox("Game", j_games, key="pb_jobs_game")
