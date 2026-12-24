@@ -97,3 +97,14 @@ def test_straights_follow_the_job_not_any_strength():
     legs = [_leg(1, "FG3M", 5.9, 0.20), _leg(1, "PTS", 4.5, 0.12)]
     got = tn.straights(legs, avgs={1: okongwu}, jobs={1: "PTS"})
     assert [(x["pid"], x["stat"]) for x in got] == [(1, "PTS")]
+
+
+def test_threes_job_needs_points_from_threes():
+    sga_type = {"PTS": 12, "REB": 3, "AST": 6, "FG3M": 0.8, "FG3A": 6.0, "MIN": 30}     # takes threes, scores inside
+    pure = {"PTS": 11, "REB": 3, "AST": 2, "FG3M": 2.6, "FG3A": 6.5, "MIN": 27}         # 71% of points from threes
+    big = {"PTS": 20, "REB": 9, "AST": 2, "FG3M": 0.2, "FG3A": 0.6, "MIN": 32}
+    scorer = {"PTS": 24, "REB": 4, "AST": 5, "FG3M": 1.0, "FG3A": 3.0, "MIN": 34}
+    scorer2 = {"PTS": 21, "REB": 5, "AST": 4, "FG3M": 1.0, "FG3A": 3.0, "MIN": 33}
+    jobs = tn.team_roles({1: sga_type, 2: pure, 3: big, 4: scorer, 5: scorer2})
+    assert jobs[2] == "FG3M" and jobs[1] is None
+    assert round(tn.three_share(pure), 2) == 0.71

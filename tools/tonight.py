@@ -91,6 +91,16 @@ def is_strength(stat, avgs):
     return avgs.get(key, 0) >= at_least
 
 
+THREE_SHARE = 0.35   # threes only for players who get 35%+ of their points from threes (karma: Luka/Murray yes, SGA no)
+# Backtest, backed threes straights 3.00-6.00: under 25% of points from threes -41% (37); 35-45% at the bar +19% (29);
+# 45%+ at the bar +25% (95). Scorers' threes at the bar -8% (48), so a scorer's job stays points.
+
+
+def three_share(a):
+    """Share of his points that come from threes."""
+    return 3 * a.get("FG3M", 0) / max(a.get("PTS", 0), 1)
+
+
 def team_roles(avgs_by_pid):
     """Each active player's ONE job on his team tonight (karma, 24 Dec: shooter shoots, rebounder rebounds,
     scorer scores): the stat he ranks highest in among tonight's active teammates. A top-3 scorer's job is
@@ -108,7 +118,7 @@ def team_roles(avgs_by_pid):
         a = known[p]
         stat, _ = min((("PTS", r["PTS"]), ("REB", r["REB"]), ("FG3M", r["FG3M"] + 0.5)), key=lambda c: c[1])
         ok = ((stat == "PTS" and r["PTS"] <= 2) or (stat == "REB" and r["REB"] <= 1 and a["REB"] >= 6)
-              or (stat == "FG3M" and r["FG3M"] <= 1 and a["FG3A"] >= 5))
+              or (stat == "FG3M" and r["FG3M"] <= 1 and a["FG3A"] >= 5 and three_share(a) >= THREE_SHARE))
         jobs[p] = stat if ok else None
     return jobs
 
