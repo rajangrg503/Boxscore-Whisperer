@@ -12,13 +12,37 @@ def _leg(pid, stat, price, edge, read=0.7, kind="alt", backed="backed", **kw):
                 backed=backed, th=10, **kw)
 
 
-def test_straights_take_the_lowest_backed_rung_at_3_plus_threes_first():
+def test_straights_take_the_lowest_backed_rung_at_3_plus_biggest_edge_first():
     a = _leg(1, "REB", 4.0, 0.10); a["th"] = 8
     b = _leg(1, "REB", 5.0, 0.15); b["th"] = 10
     c = _leg(5, "FG3M", 3.5, 0.11); c["th"] = 3
     legs = [a, b, c, _leg(2, "PTS", 2.0, 0.3), _leg(3, "AST", 4.0, 0.2, backed="not backed"), _leg(4, "PRA", 4.0, 0.2)]
     got = tn.straights(legs)
     assert [(x["pid"], x["price"]) for x in got] == [(5, 3.5), (1, 4.0)]
+
+
+def test_straights_only_on_the_players_strength_and_no_assists():
+    shooter = {"PTS": 11, "REB": 3, "AST": 2, "FG3M": 2.4, "FG3A": 6.1, "MIN": 28}
+    big = {"PTS": 9, "REB": 9.5, "AST": 2, "FG3M": 0.4, "FG3A": 1.2, "MIN": 27}
+    legs = [_leg(1, "FG3M", 4.0, 0.15), _leg(1, "PTS", 4.0, 0.20),      # shooter: threes yes, points no
+            _leg(2, "REB", 4.0, 0.12), _leg(2, "FG3M", 5.0, 0.30),      # big: rebounds yes, threes no
+            _leg(3, "AST", 4.0, 0.20),                                  # assists never
+            _leg(4, "PTS", 4.0, 0.11)]                                  # under 5 games: kept
+    got = tn.straights(legs, avgs={1: shooter, 2: big, 3: {"AST": 8}})
+    assert [(x["pid"], x["stat"]) for x in got] == [(1, "FG3M"), (2, "REB"), (4, "PTS")]
+
+
+def test_is_strength_thresholds():
+    assert tn.is_strength("PTS", {"PTS": 15.0}) and not tn.is_strength("PTS", {"PTS": 14.9})
+    assert tn.is_strength("FG3M", {"FG3A": 5.0}) and not tn.is_strength("FG3M", {"FG3A": 4.0})
+    assert tn.is_strength("REB", None)
+
+
+def test_why_line_shows_minutes_bonus_and_matchup():
+    x = _leg(1, "REB", 4.0, 0.12); x["opp"] = "GSW"
+    av = {"PTS": 9, "REB": 8.6, "AST": 2, "FG3M": 0.1, "FG3A": 0.3, "MIN": 24}
+    line = tn.why(x, av, (30, 24), {"REB": {"GSW": {"big": (1.12, 40)}}}, lambda pid: "big")
+    assert line == "avg 8.6 REB, 24 min | tonight 30 min v usual 24 (teammates out: minutes bonus) | GSW gives REB to bigs (+12%)"
 
 
 def test_sgm_legs_skip_day_to_day_and_take_one_leg_per_player():

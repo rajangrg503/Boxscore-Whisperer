@@ -61,25 +61,51 @@ def us_today():
     return dt.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
 
 
-# Backtest 1 Nov-21 Dec 2026 (46 nights, one pick per player-stat at 3.00-6.00, edge +0.10 to +0.20, $1):
-# threes +22%, points +3%, rebounds +1%, assists -13%. Taking the LOWEST backed rung that's still 3.00+
-# beat the builder's best-edge rung (+0.8% v -2.1%; December +12% v +9%). Edge under +0.10 lost.
-STAT_NOTE = {"FG3M": "threes +22%", "PTS": "points ~even", "REB": "rebounds ~even", "AST": "assists -13%: only with a role reason"}
-STAT_ORDER = {"FG3M": 0, "PTS": 1, "REB": 2, "AST": 3}
+# Backtests 1 Nov-22 Dec 2026 (47 nights, lowest backed rung at 3.00-6.00, edge +0.10 or more):
+# the player's STRENGTH stat +11.5% (508 picks) v not his strength -8.7% (773); held in Nov and Dec and the
+# last 10 nights. Scorers' points +29%, rebounders' rebounds +4%, shooters' threes +17%; assists lost even for
+# playmakers (-13%). Threes by attempts: 5-7 a game +12%, 7+ -15% (the big gunners are priced right).
+# karma, 24 Dec: "shooter shoots, rebounder rebounds, scorer scores". claude/strength-filter-backtest-2026-12-24.md
+STRENGTH = {"FG3M": ("FG3A", 5.0), "REB": ("REB", 7.0), "AST": ("AST", 5.0), "PTS": ("PTS", 15.0)}
+STRENGTH_MIN_GAMES = 5
+STAT_NOTE = {"FG3M": "shooter +17%", "PTS": "scorer +29%", "REB": "rebounder +4%", "AST": "assists -13%"}
+STRAIGHT_STATS = ("PTS", "REB", "FG3M")          # assists lost even for playmakers: left off the straights
 
 
-def straights(legs, top=6):
-    """One backed over per (player, stat) at 3.00-6.00: the LOWEST backed rung still at 3.00+, threes first,
-    then biggest edge. Edges under +0.10 are marked thin."""
+def season_avgs(pid, date, season, rows_for=None):
+    """His per-game PTS / REB / AST / FG3M / FG3A / MIN this season before `date`; None under 5 games."""
+    import prop_context as pc
+    rows_for = rows_for or pc.rows_for
+    day = dt.date.fromisoformat(date)
+    games = [r for r in rows_for(pid, [season]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day]
+    if len(games) < STRENGTH_MIN_GAMES:
+        return None
+    return {k: sum(r.get(k) or 0 for r in games) / len(games) for k in ("PTS", "REB", "AST", "FG3M", "FG3A", "MIN")}
+
+
+def is_strength(stat, avgs):
+    """Is this stat what the player does best? Unknown players (under 5 games) count as yes, flagged 'new'."""
+    if avgs is None:
+        return True
+    key, at_least = STRENGTH[stat]
+    return avgs.get(key, 0) >= at_least
+
+
+def straights(legs, top=6, avgs=None):
+    """One backed over per (player, stat) at 3.00-6.00: the LOWEST backed rung still at 3.00+, only on the
+    player's strength stat (see STRENGTH), biggest edge first. Edges under +0.10 are marked thin.
+    `avgs` maps pid to season_avgs(); without it every player counts as playing to his strength."""
+    avgs = avgs or {}
     lowest = {}
     for x in legs:
-        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
-                or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)):
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in STRAIGHT_STATS
+                or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)
+                or not is_strength(x["stat"], avgs.get(x["pid"]))):
             continue
         k = (x["pid"], x["stat"])
         if k not in lowest or x["th"] < lowest[k]["th"]:
             lowest[k] = x
-    return sorted(lowest.values(), key=lambda x: (STAT_ORDER.get(x["stat"], 9), -x["read_edge"]))[:top]
+    return sorted(lowest.values(), key=lambda x: -x["read_edge"])[:top]
 
 
 STAR_PTS_LINE = 22.5    # stars' points legs under 3.00 lost 18% (23% v a short-handed opponent): left out of SGMs
@@ -139,6 +165,27 @@ def dd_singles(legs, specials):
     return out
 
 
+def why(x, av, mins, allows, kind):
+    """One line under a straight: his season average in the stat, the minutes bonus from tonight's outs,
+    and whether this opponent gives or takes away that stat from his type of player."""
+    key = STRENGTH.get(x["stat"], (x["stat"], 0))[0]
+    parts = []
+    if av:
+        parts.append(f"avg {av[x['stat']]:.1f} {x['stat']}" + (f" on {av['FG3A']:.1f} 3PA" if x["stat"] == "FG3M" else "")
+                     + f", {av['MIN']:.0f} min")
+    if mins and mins[0] and mins[1]:
+        d = mins[0] - mins[1]
+        parts.append(f"tonight {mins[0]:.0f} min v usual {mins[1]:.0f}" + (" (teammates out: minutes bonus)" if d >= 3 else ""))
+    try:
+        ratio, n = allows[x["stat"]][x["opp"]][kind(x["pid"])]
+        if n >= 20:
+            tag = "gives" if ratio >= 1.05 else ("takes away" if ratio <= 0.95 else "neutral")
+            parts.append(f"{x['opp']} {tag} {x['stat']} to {kind(x['pid'])}s ({(ratio - 1) * 100:+.0f}%)")
+    except (KeyError, TypeError, ValueError):
+        pass
+    return " | ".join(parts) if parts else key
+
+
 def latest_specials(date):
     files = glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                    "journal", "lines", date, "*.json"))
@@ -181,9 +228,18 @@ def main(argv=None):
     gr.annotate_legs(legs, night)
     mins = {p["pid"]: (p["minutes"], p["usual_minutes"]) for r in night.values() for p in r["players"]}
     try:
-        _, kind = gr.opponent_allows(pc_season(date))
+        allows, kind = gr.opponent_allows(pc_season(date))
     except Exception:                                    # noqa: BLE001
-        kind = lambda pid: None                          # noqa: E731
+        allows, kind = {}, (lambda pid: None)            # noqa: E731
+    avg_cache = {}
+
+    def avgs_of(pid):
+        if pid not in avg_cache:
+            try:
+                avg_cache[pid] = season_avgs(pid, date, pc_season(date))
+            except Exception:                            # noqa: BLE001
+                avg_cache[pid] = None
+        return avg_cache[pid]
     moved = {}
     for m in gr.roster_moves():
         try:
@@ -215,15 +271,21 @@ def main(argv=None):
             note = f"  [vs {opp}: opponents' overs {GOOD_OPP[opp]} good]" if opp in GOOD_OPP else (
                 f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
             print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}")
-        st = straights(gl)
-        print("  Straights 3.00-6.00 (backed, lowest rung still 3.00+; $2-3):")
+        cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
+        st = straights(gl, avgs={pid: avgs_of(pid) for pid in cand})
+        print("  Straights 3.00-6.00 (his strength stat only, backed, lowest rung still 3.00+; $2):")
         for x in st or []:
             extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
                                new_team=moved.get(x["pid"]) == x.get("team"))
+            av = avgs_of(x["pid"])
+            if x["stat"] == "FG3M" and av and av["FG3A"] >= 7:
+                extra.append("7+ 3PA: priced right, -15%")
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
+                     + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)
                      + (" thin" if x["read_edge"] < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
             print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
+            print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
         if not st:
             print("    none")
         mu = minutes_up(gl, mins)
@@ -247,7 +309,8 @@ def main(argv=None):
             print("    " + "; ".join(f"{label(x)} @{x['price']} ({x['read']:.0%})" for x in b5))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
-    print("\nNo unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
+    print("\nStraights show only the player's strength stat (scorer 15+ ppg, rebounder 7+, shooter 5+ 3PA); no assists.\n"
+          "No unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
     return 0
 
 
