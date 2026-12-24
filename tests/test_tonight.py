@@ -82,20 +82,20 @@ def test_rule_flags_mark_karmas_rules():
     assert tn.rule_flags(w) == ["v DEN 3.00+ rung: -31%, skip", "rebound CHECK -23%: skip"]
 
 
-def test_team_roles_give_each_player_one_job():
+def test_team_roles_give_each_player_his_jobs():
     durant = {"PTS": 26, "REB": 6, "AST": 4, "FG3M": 2.2, "FG3A": 5.5, "MIN": 35}
     sengun = {"PTS": 21, "REB": 9, "AST": 6, "FG3M": 0.6, "FG3A": 2.0, "MIN": 33}
     amen = {"PTS": 16.6, "REB": 7, "AST": 5, "FG3M": 0.4, "FG3A": 1.5, "MIN": 32}
     shooter = {"PTS": 11, "REB": 3, "AST": 2, "FG3M": 2.6, "FG3A": 6.5, "MIN": 27}
     bench = {"PTS": 6, "REB": 2, "AST": 1, "FG3M": 0.8, "FG3A": 2.5, "MIN": 15}
     jobs = tn.team_roles({1: durant, 2: sengun, 3: amen, 4: shooter, 5: bench})
-    assert jobs == {1: "PTS", 2: "REB", 3: "REB", 4: "FG3M", 5: None}   # Sengun and Amen: top-2 rebounders
+    assert jobs == {1: {"PTS"}, 2: {"PTS", "REB"}, 3: {"PTS", "REB"}, 4: {"FG3M"}, 5: set()}   # Sengun scores and rebounds
 
 
 def test_straights_follow_the_job_not_any_strength():
     okongwu = {"PTS": 15.5, "REB": 8, "AST": 2, "FG3M": 2.0, "FG3A": 6.0, "MIN": 31}
     legs = [_leg(1, "FG3M", 5.9, 0.20), _leg(1, "PTS", 4.5, 0.12)]
-    got = tn.straights(legs, avgs={1: okongwu}, jobs={1: "PTS"})
+    got = tn.straights(legs, avgs={1: okongwu}, jobs={1: {"PTS"}})
     assert [(x["pid"], x["stat"]) for x in got] == [(1, "PTS")]
 
 
@@ -106,5 +106,5 @@ def test_threes_job_needs_points_from_threes():
     scorer = {"PTS": 24, "REB": 4, "AST": 5, "FG3M": 1.0, "FG3A": 3.0, "MIN": 34}
     scorer2 = {"PTS": 21, "REB": 5, "AST": 4, "FG3M": 1.0, "FG3A": 3.0, "MIN": 33}
     jobs = tn.team_roles({1: sga_type, 2: pure, 3: big, 4: scorer, 5: scorer2})
-    assert jobs[2] == "FG3M" and jobs[1] is None
+    assert jobs[2] == {"FG3M"} and jobs[1] == set()
     assert round(tn.three_share(pure), 2) == 0.71

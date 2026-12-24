@@ -102,10 +102,12 @@ def three_share(a):
 
 
 def team_roles(avgs_by_pid):
-    """Each active player's ONE job on his team tonight (karma, 24 Dec: shooter shoots, rebounder rebounds,
+    """Each active player's job(s) on his team tonight (karma, 24 Dec: shooter shoots, rebounder rebounds,
     scorer scores): the stat he ranks highest in among tonight's active teammates. A top-3 scorer's job is
     points, a top-2 rebounder (6+ a game) rebounds, a top-2 three-point shooter by attempts (5+ a game) shoots;
-    ties go points, then rebounds, then threes. Everyone else has no job for the straights.
+    a player who does two of these well (Sengun, KAT, Avdija) keeps both (karma, 24 Dec). Others: no job.
+    Multi-job version, bar picks 3.00-6.00: in his jobs +17% (480) v not -13% (522); Nov +8%, Dec +29%.
+    Scorer-rebounders: points +38% (79), rebounds +1% (83). Scorer-shooters: threes +22% (50).
     Backtest 1 Nov-22 Dec (bar picks 3.00-6.00): his job +23% (350) v not his job -10% (652);
     Nov +9%, Dec +44%. Points +34%, rebounds +0%, threes +42% (49 only)."""
     known = {p: a for p, a in avgs_by_pid.items() if a}
@@ -116,10 +118,14 @@ def team_roles(avgs_by_pid):
     jobs = {}
     for p, r in rank.items():
         a = known[p]
-        stat, _ = min((("PTS", r["PTS"]), ("REB", r["REB"]), ("FG3M", r["FG3M"] + 0.5)), key=lambda c: c[1])
-        ok = ((stat == "PTS" and r["PTS"] <= 2) or (stat == "REB" and r["REB"] <= 1 and a["REB"] >= 6)
-              or (stat == "FG3M" and r["FG3M"] <= 1 and a["FG3A"] >= 5 and three_share(a) >= THREE_SHARE))
-        jobs[p] = stat if ok else None
+        job = set()
+        if r["PTS"] <= 2:
+            job.add("PTS")
+        if r["REB"] <= 1 and a["REB"] >= 6:
+            job.add("REB")
+        if r["FG3M"] <= 1 and a["FG3A"] >= 5 and three_share(a) >= THREE_SHARE:
+            job.add("FG3M")
+        jobs[p] = job
     return jobs
 
 
@@ -134,7 +140,7 @@ def straights(legs, top=6, avgs=None, jobs=None):
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in STRAIGHT_STATS
                 or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)
                 or not is_strength(x["stat"], avgs.get(x["pid"]))
-                or (jobs is not None and x["pid"] in jobs and jobs[x["pid"]] != x["stat"])):
+                or (jobs is not None and x["pid"] in jobs and x["stat"] not in jobs[x["pid"]])):
             continue
         k = (x["pid"], x["stat"])
         if k not in lowest or x["th"] < lowest[k]["th"]:
