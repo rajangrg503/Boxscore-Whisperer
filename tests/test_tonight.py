@@ -124,3 +124,12 @@ def test_pass_first_guard_never_gets_threes():
     big = {"PTS": 20, "REB": 9, "AST": 3, "FG3M": 0.1, "FG3A": 0.3, "MIN": 33}
     jobs = tn.team_roles({1: davion, 2: wing, 3: big})
     assert "FG3M" not in jobs[1] and "PTS" in jobs[1]
+
+
+def test_rebounder_legs_only_for_the_rebounding_job_at_the_bar():
+    a = _leg(1, "REB", 1.9, 0.12); a["th"] = 9
+    b = _leg(1, "REB", 2.6, 0.15); b["th"] = 11
+    c = _leg(2, "REB", 1.9, 0.20)                       # not his job
+    d = _leg(3, "REB", 1.9, 0.05)                       # under the bar
+    got = tn.rebounder_legs([a, b, c, d], {1: {"REB"}, 2: {"PTS"}, 3: {"REB"}})
+    assert [(x["pid"], x["price"]) for x in got] == [(1, 1.9)]

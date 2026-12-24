@@ -64,7 +64,7 @@ def us_today():
 # Backtests 1 Nov-22 Dec 2026 (47 nights, lowest backed rung at 3.00-6.00, edge +0.10 or more):
 # the player's STRENGTH stat +11.5% (508 picks) v not his strength -8.7% (773); held in Nov and Dec and the
 # last 10 nights. Scorers' points +29%, rebounders' rebounds +4%, shooters' threes +17%; assists lost even for
-# playmakers (-13%). Threes by attempts: 5-7 a game +12%, 7+ -15% (the big gunners are priced right).
+# playmakers (-13%). Threes by attempts: 5-7 a game +12%, 7+ -15%; job threes at the bar: 5-7 3PA +63% (29), 7+ -18% (37): skipped.
 # karma, 24 Dec: "shooter shoots, rebounder rebounds, scorer scores". claude/strength-filter-backtest-2026-12-24.md
 STRENGTH = {"FG3M": ("FG3A", 5.0), "REB": ("REB", 7.0), "AST": ("AST", 5.0), "PTS": ("PTS", 15.0)}
 STRENGTH_MIN_GAMES = 5
@@ -179,6 +179,19 @@ def best_five(sgm, n=4):
     return sorted(sgm, key=lambda x: -(x.get("read") or 0))[:n]
 
 
+
+
+def rebounder_legs(legs, jobs, top=4):
+    """Rebounds for players whose job is rebounding, as multi/SGM legs at 1.50-3.00: backed at the bar
+    (+0.10), one per player, the rung priced nearest 2.0. Backtest 1 Nov-22 Dec: +9.8% (192)."""
+    best = {}
+    for x in legs:
+        if (x["stat"] != "REB" or x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x.get("is_out")
+                or not (1.5 <= x["price"] <= 3.0) or x["read_edge"] < 0.10 or "REB" not in (jobs.get(x["pid"]) or ())):
+            continue
+        if x["pid"] not in best or abs(x["price"] - 2.0) < abs(best[x["pid"]]["price"] - 2.0):
+            best[x["pid"]] = x
+    return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
 
 
 def playmaker_legs(legs, avgs):
@@ -311,7 +324,7 @@ def job_rows(date, legs, night):
             av = avgs_of(x["pid"])
             flags = rule_flags(x, new_team=moved.get(x["pid"]) == x.get("team"))
             if x["stat"] == "FG3M" and av and av["FG3A"] >= 7:
-                flags.append("7+ 3PA: priced right, -15%")
+                flags.append("7+ 3PA gunner: -18% at the bar, skip")
             if x.get("dtd"):
                 flags.append("day-to-day")
             if x["read_edge"] >= 0.25:
@@ -321,6 +334,12 @@ def job_rows(date, legs, night):
             rows.append({"kind": "straight", "game": g, "player": x["player"], "pid": x["pid"], "stat": x["stat"],
                          "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
                          "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
+                         "why": why(x, av, mins.get(x["pid"]), allows, kind)})
+        for x in rebounder_legs(gl, jobs):
+            av = avgs_of(x["pid"])
+            rows.append({"kind": "rebounder", "game": g, "player": x["player"], "pid": x["pid"], "stat": "REB",
+                         "pick": label(x), "price": x["price"], "read": x["read"], "edge": x["read_edge"],
+                         "job": "rebounder leg +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"}):
             av = avgs_of(x["pid"])
@@ -403,7 +422,7 @@ def main(argv=None):
                                new_team=moved.get(x["pid"]) == x.get("team"))
             av = avgs_of(x["pid"])
             if x["stat"] == "FG3M" and av and av["FG3A"] >= 7:
-                extra.append("7+ 3PA: priced right, -15%")
+                extra.append("7+ 3PA gunner: -18% at the bar, skip")
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
                      + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)
@@ -418,6 +437,11 @@ def main(argv=None):
             for x in mu:
                 m = mins[x["pid"]]
                 print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%}  min {m[0]:.0f} v {m[1]:.0f}")
+        rl = rebounder_legs(gl, jobs)
+        if rl:
+            print("  Rebounder legs (multi/SGM, his job is rebounding, at the bar; +10% in the backtest):")
+            for x in rl:
+                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}")
         pm = playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"})
         if pm:
             print("  Playmaker assists (multi/SGM legs, 7+ assists a game; +21% in the backtest):")

@@ -738,7 +738,8 @@ with jobs_tab:
                "rebounds, a top-2 shooter who gets 35%+ of his points from threes gets threes; a player who does two "
                "well keeps both; pass-first guards never get threes. Backed straights at 3.00-6.00, lowest rung. "
                "Backtest 1 Nov-22 Dec: in his job +17% (480) v not -13% (522). Playmaker assists (7+ a game) are "
-               "multi/SGM legs at 1.50-3.00 (+21%). Same as `python3 tools/tonight.py` on the Mac.")
+               "multi/SGM legs at 1.50-3.00 (+21%), rebounders' rebounds too (+10%). Threes for 7+ attempt gunners "
+               "are skipped (-18% at the bar). Same as `python3 tools/tonight.py` on the Mac.")
     jrows = night_data(date, stamp, fitted)[3]
     j_games = ["All games"] + sorted({r["game"] for r in jrows})
     j_game = st.selectbox("Game", j_games, key="pb_jobs_game")
@@ -746,7 +747,8 @@ with jobs_tab:
     shown = [r for r in jrows if (j_game == "All games" or r["game"] == j_game)
              and not (hide_thin and r["kind"] == "straight"
                       and ("thin" in r["flags"] or any("skip" in f for f in r["flags"])))]
-    for kind_, title in (("straight", "Straights ($2)"), ("playmaker", "Playmaker assists (multi/SGM legs)")):
+    for kind_, title in (("straight", "Straights ($2)"), ("rebounder", "Rebounder legs (multi/SGM, +10%)"),
+                         ("playmaker", "Playmaker assists (multi/SGM legs)")):
         part = sorted([r for r in shown if r["kind"] == kind_], key=lambda r: -r["edge"])
         st.subheader(title)
         if not part:
