@@ -167,3 +167,16 @@ def test_sgm_legs_follow_the_job():
     legs = [_leg(1, "FG3M", 1.8, 0.2), _leg(1, "PTS", 1.9, 0.1), _leg(2, "REB", 1.7, 0.15)]
     got = tn.sgm_legs(legs, jobs={1: {"PTS"}, 2: {"REB"}})
     assert sorted((x["pid"], x["stat"]) for x in got) == [(1, "PTS"), (2, "REB")]
+
+
+def test_role_avgs_use_games_without_the_key_absentee():
+    import datetime as _dt
+    def g(day, mins, pts):
+        return {"GAME_DATE": f"Dec {day:02d}, 2026", "MIN": mins, "PTS": pts, "REB": 3, "AST": 4, "FG3M": 1, "FG3A": 3}
+    me = [g(d, 28, 8) for d in range(1, 9)] + [g(d, 34, 18) for d in range(10, 14)]
+    star = [dict(g(d, 34, 25)) for d in range(1, 9)]                   # played 1-8, out 10-13
+    rows = {1: me, 2: star}
+    avgs, note = tn.role_avgs(1, "2026-12-20", "2026-27", [2], rows_for=lambda pid, s: rows[pid])
+    assert round(avgs["PTS"]) == 18 and note.startswith("without 2 (4 games)")
+    season, _ = tn.role_avgs(1, "2026-12-20", "2026-27", [], rows_for=lambda pid, s: rows[pid])
+    assert round(season["PTS"], 1) == round((8 * 8 + 4 * 18) / 12, 1)

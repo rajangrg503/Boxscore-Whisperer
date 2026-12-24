@@ -113,6 +113,74 @@ def main_line(legs, pid, stat):
     return next((x["th"] for x in legs if x["pid"] == pid and x["stat"] == stat and x["kind"] == "over"), None)
 
 
+ROLE_MIN_GAMES = 3      # games without tonight's key absentee before his role is read from them
+KEY_OUT_MIN = 24        # an absent teammate is "key" if he averaged this many minutes
+
+
+def role_avgs(pid, date, season, out_pids, rows_for=None):
+    """His averages in his CURRENT role (karma, 24 Dec: "until Johnson comes back, how would you define his
+    role?"): if a key teammate (24+ min) is out tonight, his games this season without the most-used one of
+    them, when there are 3+; otherwise his season (season_avgs). Returns (avgs, note)."""
+    import prop_context as pc
+    rows_for = rows_for or pc.rows_for
+    day = dt.date.fromisoformat(date)
+    mine = [r for r in rows_for(pid, [season]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day]
+    if len(mine) < STRENGTH_MIN_GAMES:
+        return None, ""
+    key = []
+    for o in out_pids or ():
+        theirs = [r for r in rows_for(o, [season]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day]
+        if theirs and sum(r["MIN"] for r in theirs) / len(theirs) >= KEY_OUT_MIN:
+            key.append((sum(r["MIN"] for r in theirs) / len(theirs), o, theirs))
+    avg = lambda games: {k: sum(r.get(k) or 0 for r in games) / len(games)   # noqa: E731
+                         for k in ("PTS", "REB", "AST", "FG3M", "FG3A", "MIN")}
+    for _, o, theirs in sorted(key, key=lambda t: -t[0]):
+        played = {pc._date(r) for r in theirs}
+        first = min(played)
+        without = [r for r in mine if pc._date(r) not in played and pc._date(r) >= first]
+        if len(without) >= ROLE_MIN_GAMES:
+            return avg(without), f"without {o} ({len(without)} games)"
+    return avg(mine), ""
+
+
+_NAME_PID = None
+
+
+def out_pids(legs, team):
+    """Tonight's absent teammates of `team` as player ids (from the legs' out_names)."""
+    global _NAME_PID
+    import unicodedata
+    fold = lambda n: unicodedata.normalize("NFKD", n).encode("ascii", "ignore").decode().lower().replace(".", "").strip()  # noqa: E731
+    if _NAME_PID is None:
+        try:
+            from nba_api.stats.static import players
+            _NAME_PID = {fold(p["full_name"]): p["id"] for p in players.get_players()}
+        except Exception:                                # noqa: BLE001
+            _NAME_PID = {}
+    names = next((x.get("out_names") or [] for x in legs if x.get("team") == team and x.get("out_names")), [])
+    return [_NAME_PID[fold(n)] for n in names if fold(n) in _NAME_PID]
+
+
+def team_jobs(legs, team, date, avgs_of):
+    """(jobs, new_role) for one team tonight: jobs from his CURRENT role (role_avgs: his games without tonight's
+    key absentee); new_role = {pid: stats} that are his job now but weren't on his season averages.
+    Backtest 1 Nov-22 Dec, bar straights: role jobs +16.5% (495) v season jobs +16.3% (476); the picks the
+    role adds -9.7% (39) at the closing price (the market catches up: bet early), the picks it drops -39.5% (20)."""
+    season = pc_season(date)
+    active = {x["pid"] for x in legs if x.get("team") == team and not x.get("is_out")}
+    outs = out_pids(legs, team)
+    role = {}
+    for pid in active:
+        try:
+            role[pid] = role_avgs(pid, date, season, outs)[0]
+        except Exception:                                # noqa: BLE001
+            role[pid] = avgs_of(pid)
+    jobs = team_roles(role)
+    old = team_roles({pid: avgs_of(pid) for pid in active})
+    new_role = {p: set(j) - set(old.get(p) or ()) for p, j in jobs.items() if set(j) - set(old.get(p) or ())}
+    return jobs, new_role
+
+
 def team_roles(avgs_by_pid):
     """Each active player's job(s) on his team tonight (karma, 24 Dec: shooter shoots, rebounder rebounds,
     scorer scores): the stat he ranks highest in among tonight's active teammates. A top-3 scorer's job is
@@ -188,7 +256,7 @@ def jobs_map(date, legs):
     teams = {(x["game"], x.get("team")) for x in legs if x.get("team")}
     for g, t in teams:
         active = {x["pid"] for x in legs if x["game"] == g and x.get("team") == t and not x.get("is_out")}
-        for pid, job in team_roles({pid: avgs_of(pid) for pid in active}).items():
+        for pid, job in team_jobs([x for x in legs if x["game"] == g], t, date, avgs_of)[0].items():
             job = set(job)
             if (avgs_of(pid) or {}).get("AST", 0) >= PLAYMAKER_AST:
                 job.add("AST")
@@ -338,6 +406,7 @@ def pc_season(date):
 
 
 FAR_RUNG = 1.25
+NEW_ROLE_NOTE = "new role (teammate out): bet early, the price catches up"
 FAR_NOTE = "rung 25%+ over his average: +13% v +43% closer"
 # Job points at the bar by rung / season average: up to 1.25x +43% (130), above +13% (114; 1.25-1.4x -1%).
 # Still positive, so a note, not a skip: prefer the closer rung when both are on the screen.
@@ -429,10 +498,11 @@ def job_rows(date, legs, night):
     rows = []
     for g in sorted({x["game"] for x in legs}):
         gl = [x for x in legs if x["game"] == g]
-        jobs = {}
+        jobs, new_role = {}, {}
         for t in g.split("@"):
-            active = {x["pid"] for x in gl if x.get("team") == t and not x.get("is_out")}
-            jobs.update(team_roles({pid: avgs_of(pid) for pid in active}))
+            j_, n_ = team_jobs(gl, t, date, avgs_of)
+            jobs.update(j_)
+            new_role.update(n_)
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
         for x in straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs):
             av = avgs_of(x["pid"])
@@ -441,6 +511,8 @@ def job_rows(date, legs, night):
                 flags.append("main threes line 3.5+: -36%, skip")
             if far_rung(x, av):
                 flags.append(FAR_NOTE)
+            if x["stat"] in new_role.get(x["pid"], ()):
+                flags.append(NEW_ROLE_NOTE)
             if x.get("dtd"):
                 flags.append("day-to-day")
             if x["read_edge"] >= 0.25:
@@ -538,10 +610,11 @@ def main(argv=None):
             note = f"  [vs {opp}: opponents' overs {GOOD_OPP[opp]} good]" if opp in GOOD_OPP else (
                 f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
             print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}")
-        jobs = {}
+        jobs, new_role = {}, {}
         for t in (away, home):
-            active = {x["pid"] for x in gl if x.get("team") == t and not x.get("is_out")}
-            jobs.update(team_roles({pid: avgs_of(pid) for pid in active}))
+            j_, n_ = team_jobs(gl, t, date, avgs_of)
+            jobs.update(j_)
+            new_role.update(n_)
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
         st = straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs)
         print("  Straights 3.00-6.00 (each player's one job on his team tonight, backed, lowest rung 3.00+; $2):")
@@ -553,6 +626,8 @@ def main(argv=None):
                 extra.append("main threes line 3.5+: -36%, skip")
             if far_rung(x, av):
                 extra.append(FAR_NOTE)
+            if x["stat"] in new_role.get(x["pid"], ()):
+                extra.append(NEW_ROLE_NOTE)
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
                      + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)
