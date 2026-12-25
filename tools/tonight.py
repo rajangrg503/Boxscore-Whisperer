@@ -704,7 +704,7 @@ def main(argv=None):
             log_jobs(date, job_rows(date, legs, night))
         except Exception:                                # noqa: BLE001 -- the paper record never blocks the screen
             pass
-    print("\nStraights show only each player's one job on his team tonight (top-3 scorer, top-2 rebounder, top-2 shooter); no assists.\n"
+    print("\nStraights show only each player's job on his team tonight (top-3 scorer, top-2 rebounder, top-2 shooter); assists only as playmaker legs.\n"
           "No unders on stars. Not backed = hunch ($1-2). Check DTD news before betting those legs.\n")
     return 0
 
