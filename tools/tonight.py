@@ -549,6 +549,83 @@ def job_record(folder=None, graded=None):
     return out
 
 
+def play_label(pid, a, season):
+    """A plain label for how he plays, from NBA play types and his averages (karma, 26 Dec)."""
+    putbacks_pg(pid, season)
+    p = _PLAYTYPES.get(season, {}).get(str(pid)) or {}
+    fr = lambda *t: sum((p.get(x) or {}).get("freq", 0) for x in t)   # noqa: E731
+    tags = []
+    if fr("Isolation", "PRBallHandler") >= 0.30:
+        tags.append("creator")
+    if fr("Cut", "PRRollMan", "OffRebound", "Postup") >= 0.35:
+        tags.append("finisher")
+    if fr("Spotup", "OffScreen", "Handoff") >= 0.40:
+        tags.append("spacer")
+    pb_ = putbacks_pg(pid, season)
+    if pb_ is not None and pb_ >= 1.2:
+        tags.append("crasher")
+    if a and a.get("REB", 0) >= 6 and a.get("AST", 0) >= 4 and a.get("PTS", 0) < 15:
+        tags.append("glue")
+    return ", ".join(tags) or ("scorer" if a and a.get("PTS", 0) >= 15 else "role player")
+
+
+ROLE_STATS = ("PTS", "REB", "AST", "FG3M")
+
+
+def role_tonight(date, legs, night=None, min_minutes=20):
+    """Evidence for "what will he mainly be doing tonight?" (karma, 26 Dec), for every rotation player:
+    how he plays, his averages in his current role, tonight's minutes, what this defence gives or takes from his
+    type, and the stat he is most likely to maximise (his role average in each stat that is part of his game,
+    moved by the opponent effect and the minutes change), with the runner-up. A guide for judgment, not a pick."""
+    import game_read as gr
+    season = pc_season(date)
+    mins = {}
+    for r in (night or {}).values():
+        for q in r.get("players", []):
+            mins[q["pid"]] = (q.get("minutes") or 0, q.get("usual_minutes") or 0)
+    try:
+        allows, kind = gr.opponent_allows(season)
+    except Exception:                                    # noqa: BLE001
+        allows, kind = {}, (lambda pid: None)            # noqa: E731
+    league = {"PTS": 12.0, "REB": 4.5, "AST": 2.8, "FG3M": 1.4}
+    rows = []
+    for g in sorted({x["game"] for x in legs}):
+        gl = [x for x in legs if x["game"] == g]
+        a_, h_ = g.split("@")
+        for t, opp in ((a_, h_), (h_, a_)):
+            outs = out_pids(gl, t)
+            for pid in {x["pid"] for x in gl if x.get("team") == t and not x.get("is_out")}:
+                name = next(x["player"] for x in gl if x["pid"] == pid)
+                try:
+                    a, note = role_avgs(pid, date, season, outs)
+                except Exception:                        # noqa: BLE001
+                    a, note = None, ""
+                if not a or a.get("MIN", 0) < min_minutes:
+                    continue
+                k = kind(pid)
+                eff = {}
+                for st in ROLE_STATS:
+                    try:
+                        eff[st] = allows[st][opp][k][0] - 1
+                    except (KeyError, TypeError):
+                        eff[st] = 0.0
+                m = mins.get(pid)
+                mfac = (m[0] / m[1]) if m and m[0] and m[1] else 1.0
+                score = {}
+                for st in ROLE_STATS:
+                    if in_his_game(st, a, pid, season) and a.get(st, 0) > 0:
+                        score[st] = a[st] / league[st] * (1 + eff[st]) * mfac
+                ranked = sorted(score, key=lambda st: -score[st])
+                rows.append({"game": g, "team": t, "opp": opp, "player": name, "pid": pid, "type": k or "?",
+                             "plays": play_label(pid, a, season), "note": note,
+                             "avg": {st: round(a.get(st, 0), 1) for st in ROLE_STATS + ("MIN",)},
+                             "minutes": [round(m[0]), round(m[1])] if m else None,
+                             "opp_effect": {st: round(eff[st] * 100) for st in ("PTS", "REB", "AST")},
+                             "main": ranked[0] if ranked else None, "second": ranked[1] if len(ranked) > 1 else None,
+                             "in_game": ranked})
+    return sorted(rows, key=lambda r: (r["game"], r["team"], -r["avg"]["MIN"]))
+
+
 def job_rows(date, legs, night):
     """The screen's straights and playmaker legs as table rows, for the Parlay builder's Jobs tab and the
     phone feed. `legs` must already carry the read (game_read.annotate_legs)."""
@@ -627,6 +704,7 @@ def main(argv=None):
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")
     ap.add_argument("--game", default=None, help="one game, e.g. HOU@MEM")
     ap.add_argument("--record", action="store_true", help="the Jobs picks' paper record so far")
+    ap.add_argument("--roles", action="store_true", help="each rotation player's likely main role tonight")
     a = ap.parse_args(argv)
     if a.record:
         rec = job_record()
@@ -641,6 +719,20 @@ def main(argv=None):
     import parlay_builder as pb
     import game_read as gr
     legs = pb.load_legs(date)
+    if a.roles and legs:
+        night = gr.read_night(date, legs, game=a.game)
+        word = {"PTS": "points", "REB": "rebounds", "AST": "assists", "FG3M": "threes", None: "-"}
+        last = None
+        for r in role_tonight(date, [x for x in legs if not a.game or x["game"] == a.game], night):
+            if r["game"] != last:
+                print(f"\n--- {r['game']} ---")
+                last = r["game"]
+            e = r["opp_effect"]
+            mn = f"{r['minutes'][0]} v {r['minutes'][1]} min" if r["minutes"] else f"{r['avg']['MIN']:.0f} min"
+            print(f"  {r['team']} {r['player']:24s} {r['type']:5s} {r['plays']:22s} MAIN {word[r['main']]:9s} then {word[r['second']]:9s}"
+                  f" | {r['avg']['PTS']}p {r['avg']['REB']}r {r['avg']['AST']}a {r['avg']['FG3M']}3s, {mn}"
+                  f" | v {r['opp']}: pts {e['PTS']:+d}% reb {e['REB']:+d}% ast {e['AST']:+d}%" + (f" | {r['note']}" if r["note"] else ""))
+        return 0
     if not legs:
         print(f"No saved Sportsbet lines for {date}. Is the lines job running? (python3 tools/line_snapshot.py)")
         return 1

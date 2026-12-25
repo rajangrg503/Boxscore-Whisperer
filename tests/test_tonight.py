@@ -198,3 +198,13 @@ def test_rebounding_job_needs_putbacks_when_known(monkeypatch):
     monkeypatch.setattr(tn, "_PLAYTYPES", {"2026-27": {"1": {"gp": 10, "OffRebound": {"poss": 3}},
                                                        "2": {"gp": 10, "OffRebound": {"poss": 14}}}})
     assert round(tn.putbacks_pg(1, "2026-27"), 1) == 0.3 and tn.putbacks_pg(3, "2026-27") is None
+
+
+def test_play_label_reads_play_types(monkeypatch):
+    monkeypatch.setattr(tn, "_PLAYTYPES", {"2026-27": {"1": {"gp": 10, "Isolation": {"freq": 0.2}, "PRBallHandler": {"freq": 0.2}},
+                                                       "2": {"gp": 10, "Spotup": {"freq": 0.5}},
+                                                       "3": {"gp": 10, "Cut": {"freq": 0.3}, "OffRebound": {"freq": 0.2, "poss": 15}}}})
+    assert tn.play_label(1, {"PTS": 25}, "2026-27") == "creator"
+    assert tn.play_label(2, {"PTS": 9}, "2026-27") == "spacer"
+    assert tn.play_label(3, {"PTS": 12}, "2026-27") == "finisher, crasher"
+    assert tn.play_label(4, {"PTS": 9, "REB": 7, "AST": 5}, "2026-27") == "glue"

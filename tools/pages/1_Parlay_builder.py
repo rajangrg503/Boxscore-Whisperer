@@ -117,7 +117,7 @@ def night_data(date, stamp, fitted):
     if FEED_MODE:
         n = FEED["nights"][date]
         return ([dict(x) for x in n["legs"]], n.get("read", {}), n.get("threes", []), n.get("jobs", []),
-                n.get("jobs_map"), n.get("game_map"))
+                n.get("jobs_map"), n.get("game_map"), n.get("roles", []))
     import game_read as gr
     raw = pb.load_legs(date)
     night = gr.read_night(date, raw)
@@ -128,7 +128,8 @@ def night_data(date, stamp, fitted):
                      "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                               for q in r.get("players", [])},
                      "outs": pb.team_outs(raw).get(g, {}),
-                     "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night), _jobs_map(date, raw), _game_map(date, raw)
+                     "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night), _jobs_map(date, raw), _game_map(date, raw), \
+        _roles(date, raw, night)
 
 
 def _jobs(date, raw, night):
@@ -148,6 +149,14 @@ def _jobs_map(date, raw):
         return {str(k): v for k, v in tn.jobs_map(date, raw).items()}
     except Exception:                                    # noqa: BLE001
         return None
+
+
+def _roles(date, raw, night):
+    try:
+        import tonight as tn
+        return tn.role_tonight(date, raw, night)
+    except Exception:                                    # noqa: BLE001
+        return []
 
 
 def _game_map(date, raw):
@@ -469,9 +478,9 @@ with st.expander("How to read the numbers"):
 if NO_PRICES:
     read_tab = st.tabs(["Game read"])[0]
 else:
-    jobs_tab, card_tab, read_tab, ra_tab, threes_tab, check_tab, ladder_tab, long_tab, sgm_tab, big_tab, bonus_tab, score_tab = st.tabs(
-        ["Jobs", "Tonight's card", "Game read", "RA", "Threes v them", "Check a slip", "Ladder", "Longshot",
-         "Same-game multi", "Big ticket", "Bonus bet", "Scoreboard"])
+    jobs_tab, role_tab, card_tab, read_tab, ra_tab, threes_tab, check_tab, ladder_tab, long_tab, sgm_tab, big_tab, bonus_tab, score_tab = st.tabs(
+        ["Jobs", "Role tonight", "Tonight's card", "Game read", "RA", "Threes v them", "Check a slip", "Ladder",
+         "Longshot", "Same-game multi", "Big ticket", "Bonus bet", "Scoreboard"])
 
 
 @st.cache_data(show_spinner="Reading the games…")
@@ -779,6 +788,30 @@ with read_tab:
 
 if NO_PRICES:          # the price tabs need saved lines
     st.stop()
+
+with role_tab:
+    st.caption("karma, 26 Dec: before money goes on, ask what he'll mainly be doing in THIS game, against this defence, "
+               "with these players in and out. Per rotation player: how he plays (NBA play types: creator, finisher, "
+               "spacer, crasher, glue), his averages in his current role (games without tonight's key absentee), "
+               "tonight's minutes, what this defence gives or takes from his type, and the stat he's most likely to "
+               "maximise (then the runner-up). A guide for judgment, not a pick: add what it can't see (who guards "
+               "him, Caruso on the hot hand, a rim protector, size, cold shooting).")
+    roles = night_data(date, stamp, fitted)[6]
+    word = {"PTS": "points", "REB": "rebounds", "AST": "assists", "FG3M": "threes", None: "--"}
+    r_games = ["All games"] + sorted({r["game"] for r in roles})
+    r_game = st.selectbox("Game", r_games, key="pb_roles_game")
+    shown = [r for r in roles if r_game == "All games" or r["game"] == r_game]
+    if not shown:
+        st.info("No roles yet for this night.")
+    else:
+        st.dataframe(
+            [{"Player": r["player"], "Team": f"{r['team']} v {r['opp']}", "Plays as": r["plays"],
+              "Main tonight": word[r["main"]], "Then": word[r["second"]],
+              "Pts / Reb / Ast / 3s": f"{r['avg']['PTS']} / {r['avg']['REB']} / {r['avg']['AST']} / {r['avg']['FG3M']}",
+              "Minutes": (f"{r['minutes'][0]} v {r['minutes'][1]}" if r.get("minutes") else f"{r['avg']['MIN']:.0f}"),
+              "Defence gives (pts / reb / ast)": f"{r['opp_effect']['PTS']:+d}% / {r['opp_effect']['REB']:+d}% / {r['opp_effect']['AST']:+d}%",
+              "Role from": r["note"] or "season"} for r in shown],
+            hide_index=True, width="stretch")
 
 with jobs_tab:
     st.caption("Each player's job on his team tonight (karma, 24 Dec): a top-3 scorer gets points, a top-2 rebounder "
