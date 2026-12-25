@@ -19,6 +19,7 @@ import glob
 import os
 import sys
 
+import math
 import streamlit as st
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -255,6 +256,22 @@ def below_text(b):
 def range_text(r):
     """His low / middle / high night as read (20th / 50th / 80th percentile of his games)."""
     return "--" if not r else " · ".join(f"{v:g}" for v in r)
+
+
+def role_line(legs, pid, stat, lo=1.4, hi=6.0):
+    """The best line for a player's role stat tonight (karma, 26 Dec: show backed or not beside Role tonight):
+    the backed over/alt leg with the biggest read edge, else the leg nearest even money with its verdict."""
+    if not stat:
+        return ""
+    xs = [x for x in legs if x.get("pid") == pid and x.get("stat") == stat and x.get("kind") in ("alt", "over")
+          and x.get("read") is not None and lo <= (x.get("price") or 0) <= hi]
+    if not xs:
+        return "no price"
+    ok = [x for x in xs if x.get("backed") == "backed"]
+    x = max(ok, key=lambda x: x["read_edge"]) if ok else min(xs, key=lambda x: abs(x["price"] - 2.0))
+    rung = int(round(x["th"])) if x["kind"] == "alt" else int(math.floor(x["th"])) + 1
+    mark = {"backed": "✅", "coin flip": "⚖️", "not backed": "❌"}.get(x.get("backed"), "")
+    return f"{mark} {rung}+ @{x['price']:.2f} ({100 * x['read']:.0f}% v {100 / x['price']:.0f}%)"
 
 
 def backed_text(edge):
@@ -795,9 +812,12 @@ with role_tab:
                "spacer, crasher, glue), his averages in his current role (games without tonight's key absentee), "
                "tonight's minutes, what this defence gives or takes from his type, and the stat he's most likely to "
                "maximise (then the runner-up; 'both' when the two stand out about equally, like Murray scoring and passing, "
-               "where a point-of-attack stopper or help defence decides which one tonight). A guide for judgment, not a pick: add what it can't see (who guards "
+               "where a point-of-attack stopper or help defence decides which one tonight). Beside each: the best Sportsbet line for that stat, our read v the "
+               "price (✅ backed, ⚖️ coin flip, ❌ not backed; the backed rung with the biggest edge, else the one "
+               "nearest even money). A guide for judgment, not a pick: add what it can't see (who guards "
                "him, Caruso on the hot hand, a rim protector, size, cold shooting).")
     roles = night_data(date, stamp, fitted)[6]
+    role_legs = night_data(date, stamp, fitted)[0]
     word = {"PTS": "points", "REB": "rebounds", "AST": "assists", "FG3M": "threes", None: "--"}
     r_games = ["All games"] + sorted({r["game"] for r in roles})
     r_game = st.selectbox("Game", r_games, key="pb_roles_game")
@@ -807,8 +827,11 @@ with role_tab:
     else:
         st.dataframe(
             [{"Player": r["player"], "Team": f"{r['team']} v {r['opp']}", "Plays as": r["plays"],
-              "Main tonight": (f"{word[r['main']]} + {word[r['second']]} (both: matchup decides)" if r.get("both")
-                              else word[r["main"]]), "Then": "" if r.get("both") else word[r["second"]],
+              "Main tonight": (f"{word[r['main']]} + {word[r['second']]} (both)" if r.get("both")
+                              else word[r["main"]]),
+              "Main line": role_line(role_legs, r["pid"], r["main"]),
+              "Then": word[r["second"]] if r["second"] else "",
+              "Then line": role_line(role_legs, r["pid"], r["second"]),
               "Pts / Reb / Ast / 3s": f"{r['avg']['PTS']} / {r['avg']['REB']} / {r['avg']['AST']} / {r['avg']['FG3M']}",
               "Minutes": (f"{r['minutes'][0]} v {r['minutes'][1]}" if r.get("minutes") else f"{r['avg']['MIN']:.0f}"),
               "Defence gives (pts / reb / ast)": f"{r['opp_effect']['PTS']:+d}% / {r['opp_effect']['REB']:+d}% / {r['opp_effect']['AST']:+d}%",
