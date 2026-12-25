@@ -570,6 +570,7 @@ def play_label(pid, a, season):
 
 
 ROLE_STATS = ("PTS", "REB", "AST", "FG3M")
+BOTH_GAP = 0.3     # within 0.3 spreads of each other: dual-role, the matchup decides
 
 
 def role_tonight(date, legs, night=None, min_minutes=20):
@@ -587,7 +588,12 @@ def role_tonight(date, legs, night=None, min_minutes=20):
         allows, kind = gr.opponent_allows(season)
     except Exception:                                    # noqa: BLE001
         allows, kind = {}, (lambda pid: None)            # noqa: E731
-    league = {"PTS": 12.0, "REB": 4.5, "AST": 2.8, "FG3M": 1.4}
+    # what a 20+ minute player at his position averages this season, and the spread (205 players, 26 Dec), as
+    # (mean, sd). Standing out = how many spreads above his position: Murray's 26 points (+1.9) beat his 5.6 assists
+    # (+0.8); Tatum's points (+2.5) beat his assists (+2.2)
+    base = {"guard": {"PTS": (15.3, 5.7), "REB": (3.4, 1.0), "AST": (4.1, 1.9), "FG3M": (2.1, 0.7)},
+            "wing": {"PTS": (13.6, 5.6), "REB": (4.8, 1.7), "AST": (2.9, 1.8), "FG3M": (1.7, 0.9)},
+            "big": {"PTS": (13.4, 6.1), "REB": (7.8, 2.5), "AST": (2.8, 1.7), "FG3M": (0.9, 0.8)}}
     rows = []
     for g in sorted({x["game"] for x in legs}):
         gl = [x for x in legs if x["game"] == g]
@@ -603,6 +609,7 @@ def role_tonight(date, legs, night=None, min_minutes=20):
                 if not a or a.get("MIN", 0) < min_minutes:
                     continue
                 k = kind(pid)
+                league = base.get(k, base["wing"])
                 eff = {}
                 for st in ROLE_STATS:
                     try:
@@ -613,15 +620,26 @@ def role_tonight(date, legs, night=None, min_minutes=20):
                 mfac = (m[0] / m[1]) if m and m[0] and m[1] else 1.0
                 score = {}
                 for st in ROLE_STATS:
-                    if in_his_game(st, a, pid, season) and a.get(st, 0) > 0:
-                        score[st] = a[st] / league[st] * (1 + eff[st]) * mfac
+                    # rebounds count for anyone who averages 6+, putbacks or not: the putback test misses defensive
+                    # rebounders (karma, 26 Dec: Hart 9 reb v Wemby; Tatum)
+                    ok = in_his_game(st, a, pid, season) or (st == "REB" and a.get("REB", 0) >= 6)
+                    if ok and a.get(st, 0) > 0:
+                        mu, sd = league[st]
+                        z = (a[st] * (1 + eff[st]) * mfac - mu) / sd
+                        if z > 0:
+                            score[st] = z
                 ranked = sorted(score, key=lambda st: -score[st])
+                # karma: Murray does both; when the runner-up is within 15% of the main, he's dual-role and the matchup
+                # (a point-of-attack stopper on him, help defence) decides which one tonight
+                both = len(ranked) > 1 and score[ranked[0]] - score[ranked[1]] <= BOTH_GAP
                 rows.append({"game": g, "team": t, "opp": opp, "player": name, "pid": pid, "type": k or "?",
                              "plays": play_label(pid, a, season), "note": note,
                              "avg": {st: round(a.get(st, 0), 1) for st in ROLE_STATS + ("MIN",)},
                              "minutes": [round(m[0]), round(m[1])] if m else None,
                              "opp_effect": {st: round(eff[st] * 100) for st in ("PTS", "REB", "AST")},
+                             "stand_out": {st: round(score[st], 1) for st in ranked},
                              "main": ranked[0] if ranked else None, "second": ranked[1] if len(ranked) > 1 else None,
+                             "both": both,
                              "in_game": ranked})
     return sorted(rows, key=lambda r: (r["game"], r["team"], -r["avg"]["MIN"]))
 
@@ -729,7 +747,7 @@ def main(argv=None):
                 last = r["game"]
             e = r["opp_effect"]
             mn = f"{r['minutes'][0]} v {r['minutes'][1]} min" if r["minutes"] else f"{r['avg']['MIN']:.0f} min"
-            print(f"  {r['team']} {r['player']:24s} {r['type']:5s} {r['plays']:22s} MAIN {word[r['main']]:9s} then {word[r['second']]:9s}"
+            print(f"  {r['team']} {r['player']:24s} {r['type']:5s} {r['plays']:22s} {'BOTH' if r['both'] else 'MAIN'} {word[r['main']]:9s} {'and ' if r['both'] else 'then'} {word[r['second']]:9s}"
                   f" | {r['avg']['PTS']}p {r['avg']['REB']}r {r['avg']['AST']}a {r['avg']['FG3M']}3s, {mn}"
                   f" | v {r['opp']}: pts {e['PTS']:+d}% reb {e['REB']:+d}% ast {e['AST']:+d}%" + (f" | {r['note']}" if r["note"] else ""))
         return 0

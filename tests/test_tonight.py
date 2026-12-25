@@ -208,3 +208,19 @@ def test_play_label_reads_play_types(monkeypatch):
     assert tn.play_label(2, {"PTS": 9}, "2026-27") == "spacer"
     assert tn.play_label(3, {"PTS": 12}, "2026-27") == "finisher, crasher"
     assert tn.play_label(4, {"PTS": 9, "REB": 7, "AST": 5}, "2026-27") == "glue"
+
+
+def test_role_tonight_main_is_what_stands_out_most_for_his_position(monkeypatch):
+    import types, sys
+    legs = [{"game": "DEN@GSW", "team": "DEN", "pid": 1, "player": "Murray"}, {"game": "DEN@GSW", "team": "GSW", "pid": 2, "player": "Big"}]
+    avgs = {1: {"PTS": 26.1, "REB": 4.5, "AST": 5.6, "FG3M": 3.2, "FG3A": 8, "MIN": 34},
+            2: {"PTS": 13.0, "REB": 11.0, "AST": 2.0, "FG3M": 0.0, "FG3A": 0, "MIN": 30}}
+    monkeypatch.setattr(tn, "role_avgs", lambda pid, *a, **k: (avgs[pid], ""))
+    monkeypatch.setattr(tn, "out_pids", lambda *a, **k: set())
+    monkeypatch.setattr(tn, "in_his_game", lambda st, a, pid, season: a.get(st, 0) > 0)
+    monkeypatch.setattr(tn, "play_label", lambda *a: "x")
+    fake = types.SimpleNamespace(opponent_allows=lambda s: ({}, lambda pid: "guard" if pid == 1 else "big"))
+    monkeypatch.setitem(sys.modules, "game_read", fake)
+    rows = {r["player"]: r for r in tn.role_tonight("2026-12-25", legs)}
+    assert rows["Murray"]["main"] == "PTS" and rows["Murray"]["second"] == "FG3M"
+    assert rows["Big"]["main"] == "REB" and rows["Big"]["in_game"] == ["REB"]

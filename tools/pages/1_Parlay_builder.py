@@ -794,7 +794,8 @@ with role_tab:
                "with these players in and out. Per rotation player: how he plays (NBA play types: creator, finisher, "
                "spacer, crasher, glue), his averages in his current role (games without tonight's key absentee), "
                "tonight's minutes, what this defence gives or takes from his type, and the stat he's most likely to "
-               "maximise (then the runner-up). A guide for judgment, not a pick: add what it can't see (who guards "
+               "maximise (then the runner-up; 'both' when the two stand out about equally, like Murray scoring and passing, "
+               "where a point-of-attack stopper or help defence decides which one tonight). A guide for judgment, not a pick: add what it can't see (who guards "
                "him, Caruso on the hot hand, a rim protector, size, cold shooting).")
     roles = night_data(date, stamp, fitted)[6]
     word = {"PTS": "points", "REB": "rebounds", "AST": "assists", "FG3M": "threes", None: "--"}
@@ -806,7 +807,8 @@ with role_tab:
     else:
         st.dataframe(
             [{"Player": r["player"], "Team": f"{r['team']} v {r['opp']}", "Plays as": r["plays"],
-              "Main tonight": word[r["main"]], "Then": word[r["second"]],
+              "Main tonight": (f"{word[r['main']]} + {word[r['second']]} (both: matchup decides)" if r.get("both")
+                              else word[r["main"]]), "Then": "" if r.get("both") else word[r["second"]],
               "Pts / Reb / Ast / 3s": f"{r['avg']['PTS']} / {r['avg']['REB']} / {r['avg']['AST']} / {r['avg']['FG3M']}",
               "Minutes": (f"{r['minutes'][0]} v {r['minutes'][1]}" if r.get("minutes") else f"{r['avg']['MIN']:.0f}"),
               "Defence gives (pts / reb / ast)": f"{r['opp_effect']['PTS']:+d}% / {r['opp_effect']['REB']:+d}% / {r['opp_effect']['AST']:+d}%",
