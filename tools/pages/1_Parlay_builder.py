@@ -424,9 +424,10 @@ legs = [x for x in all_legs if x.get("reads_for") and not x.get("reads_against")
 JOBS = night_data(date, stamp, fitted)[4] if all_legs else None
 jobs_only = st.checkbox(
     "Only what's part of each player's game (no Mobley threes, no Flemings rebounds)",
-    value=True, key="pb_jobs_only",
+    value=False, key="pb_jobs_only",
     help="karma, 24 Dec: shooter shoots, rebounder rebounds, scorer scores. Every tab follows it: legs that ask a "
-         "player to do what he isn't known for are left out. Straights, the card and the Game read use his main job "
+         "player to do what he isn't known for are left out. Off by default (karma, 26 Dec: show every read; the role "
+         "filter is applied by judgment when money goes on, asking which role he'll maximise in that game). Straights, the card and the Game read use his main job "
          "(backed straights at the bar: +17% v -13%); the slip builders use anything that is part of his game, "
          "secondary roles included (Paul George's assists, Scheierman's rebounds: +5.7% as 1.50-3.00 legs). "
          "Combos (PR, PA, RA, PRA) aren't filtered.")
