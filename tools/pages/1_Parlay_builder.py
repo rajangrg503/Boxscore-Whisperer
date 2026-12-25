@@ -117,7 +117,7 @@ def night_data(date, stamp, fitted):
     if FEED_MODE:
         n = FEED["nights"][date]
         return ([dict(x) for x in n["legs"]], n.get("read", {}), n.get("threes", []), n.get("jobs", []),
-                n.get("jobs_map"))
+                n.get("jobs_map"), n.get("game_map"))
     import game_read as gr
     raw = pb.load_legs(date)
     night = gr.read_night(date, raw)
@@ -128,7 +128,7 @@ def night_data(date, stamp, fitted):
                      "mins": {str(q["pid"]): [q.get("minutes") or 0, q.get("usual_minutes") or 0]
                               for q in r.get("players", [])},
                      "outs": pb.team_outs(raw).get(g, {}),
-                     "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night), _jobs_map(date, raw)
+                     "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night), _jobs_map(date, raw), _game_map(date, raw)
 
 
 def _jobs(date, raw, night):
@@ -150,6 +150,14 @@ def _jobs_map(date, raw):
         return None
 
 
+def _game_map(date, raw):
+    try:
+        import tonight as tn
+        return {str(k): v for k, v in tn.game_map(date, raw).items()}
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def in_job(pid, stat, jobs):
     """karma, 24 Dec: every tab follows the job rule (tools/tonight.py in_job)."""
     if jobs is None or stat in ("PR", "PA", "RA", "PRA"):
@@ -167,7 +175,9 @@ def built(date, stamp, fitted, mode, n_legs=3, game=None, target=500.0, bonus=Fa
           reads_only=False, read_ok=True, by_adv=False, jobs_only=True):
     legs, cal, same = legs_for(date, stamp, fitted), source_cal(), pb.load_same()
     if jobs_only:
-        jm = night_data(date, stamp, fitted)[4]
+        # slips are multis: karma, 26 Dec, anything that is part of his game (secondary roles too), never
+        # something outside it. Backtest at 1.50-3.00: +0.7% v -1.1% for main jobs only.
+        jm = night_data(date, stamp, fitted)[5]
         legs = [x for x in legs if in_job(x["pid"], x["stat"], jm)]
     if reads_only:
         legs = [x for x in legs if x.get("reads_for") and not x.get("reads_against")]
@@ -413,11 +423,13 @@ reads_only = st.checkbox(
 legs = [x for x in all_legs if x.get("reads_for") and not x.get("reads_against")] if reads_only else all_legs
 JOBS = night_data(date, stamp, fitted)[4] if all_legs else None
 jobs_only = st.checkbox(
-    "Only each player's job (scorer: points, rebounder: rebounds, shooter: threes, 7+ playmaker: assists)",
+    "Only what's part of each player's game (no Mobley threes, no Flemings rebounds)",
     value=True, key="pb_jobs_only",
     help="karma, 24 Dec: shooter shoots, rebounder rebounds, scorer scores. Every tab follows it: legs that ask a "
-         "player to do what he isn't known for are left out. Backtest 1 Nov-22 Dec, backed straights at the bar: "
-         "in his job +17% (480) v not -13% (522). Combos (PR, PA, RA, PRA) aren't filtered.")
+         "player to do what he isn't known for are left out. Straights, the card and the Game read use his main job "
+         "(backed straights at the bar: +17% v -13%); the slip builders use anything that is part of his game, "
+         "secondary roles included (Paul George's assists, Scheierman's rebounds: +5.7% as 1.50-3.00 legs). "
+         "Combos (PR, PA, RA, PRA) aren't filtered.")
 if not jobs_only:
     JOBS = None
 legs = [x for x in legs if in_job(x["pid"], x["stat"], JOBS)]

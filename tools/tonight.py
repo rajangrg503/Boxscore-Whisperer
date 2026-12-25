@@ -181,6 +181,59 @@ def putbacks_pg(pid, season):
     return (p.get("OffRebound") or {}).get("poss", 0) / p["gp"]
 
 
+LEG_AST_MIN = 4.0         # a creator: 4+ assists a game, or isolation + pick-and-roll 30%+ of his plays
+LEG_CREATOR_SHARE = 0.30
+LEG_PTS_MIN = 12.0
+
+
+def creator_share(pid, season):
+    """Isolation + pick-and-roll ball-handler share of his plays (NBA play types), or None."""
+    putbacks_pg(pid, season)                     # loads the play-type file
+    p = _PLAYTYPES.get(season, {}).get(str(pid))
+    if not p:
+        return None
+    return sum((p.get(t) or {}).get("freq", 0) for t in ("Isolation", "PRBallHandler"))
+
+
+def in_his_game(stat, a, pid, season):
+    """karma, 26 Dec: not just his main job; anything that is PART OF HIS GAME (Paul George's assists when
+    Boston's spacing opens it up, Scheierman's hustle rebounds and catch-and-shoot threes). Used for multi/SGM
+    legs only: at 1.50-3.00, bar legs in his game +0.7% (1,013) v the main-job rule -1.1% (847); the secondary
+    legs it adds +5.7% (278); creators' assists +10.9% (175), non-creators' -17.7% (75); chasers' rebounds +9.8%
+    (185). As 3.00+ straights the added secondary picks lost 15% (274), so straights keep the main job.
+    Never: Mobley threes, Flemings rebounds (not in his game: -14% as straights)."""
+    if a is None:
+        return True
+    if stat == "PTS":
+        return a.get("PTS", 0) >= LEG_PTS_MIN
+    if stat == "AST":
+        c = creator_share(pid, season)
+        return a.get("AST", 0) >= LEG_AST_MIN or (c is not None and c >= LEG_CREATOR_SHARE)
+    if stat == "REB":
+        p = putbacks_pg(pid, season)
+        return (a.get("REB", 0) >= 6 and (p is None or p >= PUTBACKS_MIN)) or (p is not None and p >= 1.2)
+    if stat == "FG3M":
+        return a.get("FG3A", 0) >= 4 and three_share(a) >= THREE_SHARE
+    return True
+
+
+def game_map(date, legs, avgs_of=None):
+    """{pid: [stats that are part of his game]} for multi/SGM legs (in_his_game, on his season averages)."""
+    season = pc_season(date)
+    cache = {}
+    avgs_of = avgs_of or (lambda pid: cache.setdefault(pid, season_avgs(pid, date, season)))
+    out = {}
+    for pid in {x["pid"] for x in legs if not x.get("is_out")}:
+        try:
+            a = avgs_of(pid)
+        except Exception:                                # noqa: BLE001
+            a = None
+        if a is None:
+            continue
+        out[pid] = [st for st in ("PTS", "REB", "AST", "FG3M") if in_his_game(st, a, pid, season)]
+    return out
+
+
 def team_jobs(legs, team, date, avgs_of):
     """(jobs, new_role) for one team tonight: jobs from his CURRENT role (role_avgs: his games without tonight's
     key absentee); new_role = {pid: stats} that are his job now but weren't on his season averages.
@@ -340,15 +393,14 @@ def rebounder_legs(legs, jobs, top=4):
     return sorted(best.values(), key=lambda x: -x["read_edge"])[:top]
 
 
-def playmaker_legs(legs, avgs):
-    """Assists for real playmakers (7+ a game: Jokic, Trae, Harden types) as multi/SGM legs at 1.50-3.00,
-    backed at the bar (+0.10, as rebounder legs), one per player (the backed rung priced nearest 2.0). As 3.00+ straights they were mixed,
-    so they're never straights. Backtest 1 Nov-22 Dec; karma, 24 Dec."""
+def playmaker_legs(legs, game):
+    """Assists for creators (part of his game: 4+ a game, or isolation + pick-and-roll 30%+ of his plays) as
+    multi/SGM legs at 1.50-3.00, at the bar (+0.10), one per player (the backed rung priced nearest 2.0).
+    Backtest 1 Nov-22 Dec: +10.9% (175); never as straights (creators' assists at 3.00+ -12%)."""
     best = {}
     for x in legs:
-        a = avgs.get(x["pid"])
         if (x["stat"] != "AST" or x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x.get("is_out")
-                or not (1.5 <= x["price"] <= 3.0) or x["read_edge"] < 0.10 or not a or a.get("AST", 0) < PLAYMAKER_AST):
+                or not (1.5 <= x["price"] <= 3.0) or x["read_edge"] < 0.10 or not in_job(x["pid"], "AST", game)):
             continue
         if x["pid"] not in best or abs(x["price"] - 2.0) < abs(best[x["pid"]]["price"] - 2.0):
             best[x["pid"]] = x
@@ -552,19 +604,20 @@ def job_rows(date, legs, night):
                          "edge": x["read_edge"],
                          "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
-        for x in rebounder_legs(gl, jobs):
+        gm = game_map(date, gl, avgs_of)
+        for x in rebounder_legs(gl, gm):
             av = avgs_of(x["pid"])
             rows.append({"kind": "rebounder", "game": g, "player": x["player"], "pid": x["pid"], "stat": "REB",
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"],
-                         "job": "rebounder leg +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
+                         "job": "chaser rebounds +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
-        for x in playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"}):
+        for x in playmaker_legs(gl, gm):
             av = avgs_of(x["pid"])
             rows.append({"kind": "playmaker", "game": g, "player": x["player"], "pid": x["pid"], "stat": "AST",
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"],
-                         "job": "playmaker +21%", "flags": ["day-to-day"] if x.get("dtd") else [],
+                         "job": "creator assists +11%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
     return rows
 
@@ -664,32 +717,29 @@ def main(argv=None):
             print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
         if not st:
             print("    none")
-        jm = {p: set(j) for p, j in jobs.items()}
-        for p in jm:
-            if (avgs_of(p) or {}).get("AST", 0) >= PLAYMAKER_AST:
-                jm[p] = jm[p] | {"AST"}
+        jm = game_map(date, gl, avgs_of)          # multi/SGM legs: anything that is part of his game
         mu = minutes_up(gl, mins, jobs=jm)
         if mu:
             print("  Minutes up (multi legs, $2):")
             for x in mu:
                 m = mins[x["pid"]]
                 print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%}  min {m[0]:.0f} v {m[1]:.0f}")
-        rl = rebounder_legs(gl, jobs)
+        rl = rebounder_legs(gl, jm)
         if rl:
-            print("  Rebounder legs (multi/SGM, his job is rebounding, at the bar; +10% in the backtest):")
+            print("  Rebounder legs (multi/SGM, he chases rebounds, at the bar; +10% in the backtest):")
             for x in rl:
                 print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}")
-        pm = playmaker_legs(gl, {x["pid"]: avgs_of(x["pid"]) for x in gl if x["stat"] == "AST"})
+        pm = playmaker_legs(gl, jm)
         if pm:
-            print("  Playmaker assists (multi/SGM legs, 7+ assists a game; +21% in the backtest):")
+            print("  Creator assists (multi/SGM legs, part of his game; +11% in the backtest):")
             for x in pm:
-                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  avg {avgs_of(x['pid'])['AST']:.1f} AST")
+                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  avg {(avgs_of(x['pid']) or {}).get('AST', 0):.1f} AST")
         sg = sgm_legs(gl, jobs=jm)
         if len(sg) >= 4:
             price = 1.0
             for x in sg:
                 price *= x["price"]
-            print(f"  SGM legs (backed, his job only, no star points; full-length SGMs lost ~77% in the backtest, ~{price:.0f}):")
+            print(f"  SGM legs (backed, part of his game, no star points; full-length SGMs lost ~77% in the backtest, ~{price:.0f}):")
             print("    " + "; ".join(f"{label(x)} @{x['price']}" for x in sg))
             b5 = best_five(sg)
             p5 = 1.0

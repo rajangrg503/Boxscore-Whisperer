@@ -110,12 +110,24 @@ def test_threes_job_needs_points_from_threes():
     assert round(tn.three_share(pure), 2) == 0.71
 
 
-def test_playmaker_assists_only_for_7_plus_at_short_prices():
+def test_creator_assists_are_legs_for_anyone_whose_game_includes_passing():
     a = _leg(1, "AST", 1.9, 0.10); a["th"] = 8
     b = _leg(1, "AST", 3.4, 0.15); b["th"] = 11          # too long a price
-    c = _leg(2, "AST", 1.8, 0.12)                        # 5-a-game passer: no
-    got = tn.playmaker_legs([a, b, c], {1: {"AST": 8.4}, 2: {"AST": 5.0}})
+    c = _leg(2, "AST", 1.8, 0.12)                        # not part of his game: no
+    got = tn.playmaker_legs([a, b, c], {1: ["AST", "PTS"], 2: ["PTS"]})
     assert [(x["pid"], x["price"]) for x in got] == [(1, 1.9)]
+
+
+def test_in_his_game_keeps_secondary_roles_and_drops_out_of_character_stats(monkeypatch):
+    monkeypatch.setattr(tn, "_PLAYTYPES", {"2026-27": {"1": {"gp": 10, "OffRebound": {"poss": 4}},
+                                                       "2": {"gp": 10, "OffRebound": {"poss": 15}}}})
+    pg = {"PTS": 19, "REB": 5, "AST": 4.5, "FG3M": 3.1, "FG3A": 7.7}
+    mobley = {"PTS": 18, "REB": 9, "AST": 3, "FG3M": 0.6, "FG3A": 2.0}
+    flemings = {"PTS": 9, "REB": 3.1, "AST": 5.1, "FG3M": 0.8, "FG3A": 3.0}
+    assert tn.in_his_game("AST", pg, 9, "2026-27") and tn.in_his_game("FG3M", pg, 9, "2026-27")
+    assert not tn.in_his_game("FG3M", mobley, 9, "2026-27")
+    assert not tn.in_his_game("REB", flemings, 1, "2026-27") and tn.in_his_game("AST", flemings, 1, "2026-27")
+    assert tn.in_his_game("REB", {"REB": 4}, 2, "2026-27")                  # chases: 1.5 putbacks a game
 
 
 def test_pass_first_guard_never_gets_threes():
