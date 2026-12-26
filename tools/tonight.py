@@ -692,6 +692,23 @@ def role_tonight(date, legs, night=None, min_minutes=20):
     # (claude/rebounding-picture-backtest-2026-12-26.md): both teams with a 10+ rebound big -> bigs +8.2% (261),
     # wings/guards (4+ reb) -1% v -15% otherwise (336 v 2457), backed wings +20% (51). Rejected: "lone big v two
     # bigs" (-18%, 281) and "opponent missing a big" (-8%: the market prices it).
+    # Creators against 2+ of karma's stoppers (backtest 1 Nov-22 Dec, creators = isolation + ball-screen 30%+ of
+    # possessions, overs 1.40-6.00): assists -1.1% (650) v -6.4% with none, backed assists with 1+ stopper +3.3%
+    # (276); points -10.1% v -9.2% (no edge). Weak, so information only.
+    names = {}
+    try:
+        from nba_api.stats.static import players as _pl
+        for n in STOPPERS:
+            f = _pl.find_players_by_full_name(f"^{n}$")
+            if f:
+                names[f[0]["id"]] = n.split()[-1] if n.split()[-1] not in ("II", "Jr.") else n.split()[-2]
+    except Exception:                                    # noqa: BLE001
+        pass
+    stoppers = {}
+    for x in legs:
+        if x["pid"] in names and not x.get("is_out") and x.get("team"):
+            stoppers.setdefault((x["game"], x["team"]), set()).add(names[x["pid"]])
+    stoppers = {k: sorted(v) for k, v in stoppers.items()}
     elite = {}
     for r in rows:
         if r["type"] == "big" and r["avg"]["REB"] >= ELITE_BIG_REB and r["avg"]["MIN"] >= 18:
@@ -703,12 +720,21 @@ def role_tonight(date, legs, night=None, min_minutes=20):
             r["flags"] += lineup_flags(r["pid"], date, pc_season(date))
         except Exception:                                # noqa: BLE001
             pass
+        if r["plays"].startswith("creator") and len(stoppers.get((r["game"], r["opp"]), ())) >= 2:
+            r["flags"].append(f"faces stoppers ({', '.join(stoppers[(r['game'], r['opp'])])}): lean assists over "
+                              "points (info)")
         if len(elite.get(r["game"], ())) == 2 and (r["type"] == "big" or r["avg"]["REB"] >= 4):
             r["flags"].append("elite bigs both sides: rebound overs up")
     return sorted(rows, key=lambda r: (r["game"], r["team"], -r["avg"]["MIN"]))
 
 
 ELITE_BIG_REB = 10.0
+# karma's stoppers (26 Dec): point-of-attack and wing defenders who take creators' shots away. Thybulle and Ziaire
+# for deflections and steals; Wemby for the rim. OKC's best (Dort, Jalen Williams) are injured.
+STOPPERS = ["Ausar Thompson", "Alex Caruso", "Ziaire Williams", "Matisse Thybulle", "Jaden McDaniels",
+            "Amen Thompson", "Tari Eason", "Dillon Brooks", "Luguentz Dort", "Dyson Daniels", "Stephon Castle",
+            "Ronald Holland II", "Victor Wembanyama", "Derrick White", "Jayson Tatum", "Jordan Walsh", "Kris Dunn",
+            "Derrick Jones Jr."]
 
 
 _STARTERS = {}
