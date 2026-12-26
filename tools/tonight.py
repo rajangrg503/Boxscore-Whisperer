@@ -203,6 +203,8 @@ def out_pids(legs, team):
             _NAME_PID = {fold(p["full_name"]): p["id"] for p in players.get_players()}
         except Exception:                                # noqa: BLE001
             _NAME_PID = {}
+            print("WARNING: nba_api missing, so tonight's absentees can't be matched and every role is the season "
+                  "role (no 'new role' reads). Install it: pip install --user nba_api", file=sys.stderr)
     names = next((x.get("out_names") or [] for x in legs if x.get("team") == team and x.get("out_names")), [])
     return [_NAME_PID[fold(n)] for n in names if fold(n) in _NAME_PID]
 
@@ -862,6 +864,64 @@ def history_flags(pid, date, season, opp, rows_for=None):
     return flags
 
 
+GLUE_REB, GLUE_AST = 6.0, 4.0
+NEW_ROLE_GAMES = 5      # "new role: bet early" only while the absence is fresh (the market catches up)   # "rebounds then assists" players: RA is what they do (karma, 27 Dec: Dyson)
+
+
+def job_legs(date, gl, jobs, avgs_of):
+    """Every active player's job leg at his main line, WHATEVER THE PRICE (karma, 27 Dec: "do not get swayed by
+    price"; Dyson had 10 RA by mid-Q2 while no rung cleared the bar). Price only picks the rung, never whether
+    the job is on the card. Shown when the line sits under his current-role average (RA always). Jobs: team_jobs (points, rebounds, threes), assists for 7+ playmakers, and RA for
+    glue rebounder-creators (6+ reb and 4+ ast in his current role: Dyson, Ausar, Boozer, Giddey).
+    Each row: the main over line (the one priced nearest 1.90), his current-role average in that stat (games
+    without tonight's key absentees) v his season average, and "line under his role" when the line sits below
+    what he does in this role. Not yet backtested: a paper-record test (kind "job leg")."""
+    season = pc_season(date)
+    rows = []
+    for t in sorted({x.get("team") for x in gl if x.get("team")}):
+        outs = out_pids(gl, t)
+        for pid in sorted({x["pid"] for x in gl if x.get("team") == t and not x.get("is_out")}):
+            season_a = avgs_of(pid)
+            try:
+                role_a, note = role_avgs(pid, date, season, outs)
+            except Exception:                            # noqa: BLE001
+                role_a, note = season_a, ""
+            if not role_a or role_a.get("MIN", 0) < 20:
+                continue
+            want = [st for st in ("PTS", "REB", "FG3M") if st in (jobs.get(pid) or ())]
+            if role_a.get("AST", 0) >= PLAYMAKER_AST:
+                want.append("AST")
+            if role_a.get("REB", 0) >= GLUE_REB and role_a.get("AST", 0) >= GLUE_AST:
+                want.insert(0, "RA")
+            for st in want:
+                mains = [x for x in gl if x["pid"] == pid and x["stat"] == st and x["kind"] == "over"]
+                if not mains:
+                    continue
+                x = min(mains, key=lambda y: abs(y["price"] - 1.90))
+                val = lambda a: (a.get("REB", 0) + a.get("AST", 0)) if st == "RA" else a.get(st, 0)  # noqa: E731
+                now_avg = val(role_a)
+                season_avg = val(season_a) if season_a else now_avg
+                flags = []
+                if now_avg > x["th"]:
+                    flags.append(f"line under his role ({now_avg:.1f})")
+                import re
+                n_games = [int(n) for n in re.findall(r"\((\d+) games\)", note or "")]
+                if n_games and min(n_games) <= NEW_ROLE_GAMES and now_avg >= 1.1 * season_avg:
+                    flags.append("new role: bet early")
+                if st != "RA" and now_avg <= x["th"]:
+                    continue                             # he doesn't do more than this line in his current role
+                if x.get("dtd"):
+                    flags.append("day-to-day")
+                rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
+                             "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
+                             "read": x.get("read") or 0, "edge": x.get("read_edge") or 0, "flags": flags,
+                             "now": round(now_avg, 1), "job": "RA (glue)" if st == "RA" else STAT_NOTE.get(st, ""),
+                             "why": f"now {now_avg:.1f} v season {season_avg:.1f}" + (f" ({note})" if note else "")})
+    # glue RA first, then the biggest gap between his current role and the line
+    gap = lambda r: (r["stat"] != "RA", r["th"] - r["now"])  # noqa: E731
+    return sorted(rows, key=gap)
+
+
 def job_rows(date, legs, night):
     """The screen's straights and playmaker legs as table rows, for the Parlay builder's Jobs tab and the
     phone feed. `legs` must already carry the read (game_read.annotate_legs)."""
@@ -917,6 +977,7 @@ def job_rows(date, legs, night):
                          "edge": x["read_edge"],
                          "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
+        rows += job_legs(date, gl, jobs, avgs_of)
         gm = game_map(date, gl, avgs_of)
         for x in rebounder_legs(gl, gm):
             av = avgs_of(x["pid"])
@@ -1046,6 +1107,12 @@ def main(argv=None):
             print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
         if not st:
             print("    none")
+        jl = job_legs(date, gl, jobs, avgs_of)
+        if jl:
+            print("  Job legs, whatever the price (karma, 27 Dec: price picks the rung, not the player; paper test):")
+            for r in jl:
+                fl = "".join(f" <{f}>" for f in r["flags"])
+                print(f"    {r['pick']:34s} @{r['price']:<5} read {r['read']:.0%} v {1 / r['price']:.0%}  {r['why']}{fl}")
         jm = game_map(date, gl, avgs_of)          # multi/SGM legs: anything that is part of his game
         mu = minutes_up(gl, mins, jobs=jm)
         if mu:
