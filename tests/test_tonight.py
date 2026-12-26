@@ -278,3 +278,18 @@ def test_history_flags_new_shot_and_plays_down():
     flags = tn.history_flags(1, "2026-12-01", "2026-27", "MIN", rows_for=lambda pid, s: rows if s == ["2026-27"] else [])
     assert any(f.startswith("new shot") for f in flags)
     assert any(f.startswith("plays down v MIN") for f in flags)
+
+
+def test_lineup_flags_new_starting_partner(monkeypatch):
+    import datetime as _dt
+    monkeypatch.setattr(tn, "player_name", lambda pid: "Mara")
+    data, logs = {}, []
+    for n in range(15):
+        d = _dt.date(2026, 11, 1) + _dt.timedelta(days=n)
+        with_mara = n >= 10                                  # Mara starts the last 5
+        st = ["1", "9"] + (["2"] if with_mara else ["3"])
+        data[f"g{n}"] = {"date": d.isoformat(), "teams": {"OKC": {"starters": st, "min": {}}}}
+        logs.append({"GAME_DATE": d.strftime("%b %d, %Y"), "MIN": 30, "PTS": 10, "REB": 9 if with_mara else 12,
+                     "FG3A": 2 if with_mara else 0.2})
+    flags = tn.lineup_flags(1, "2026-12-01", "2026-27", rows_for=lambda pid, s: logs, data=data)
+    assert flags and "new starting partner Mara" in flags[0] and "rebounds -3.0" in flags[0] and "three attempts" in flags[0]

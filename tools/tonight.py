@@ -700,6 +700,7 @@ def role_tonight(date, legs, night=None, min_minutes=20):
         r["flags"] = []
         try:
             r["flags"] += history_flags(r["pid"], date, pc_season(date), r["opp"])
+            r["flags"] += lineup_flags(r["pid"], date, pc_season(date))
         except Exception:                                # noqa: BLE001
             pass
         if len(elite.get(r["game"], ())) == 2 and (r["type"] == "big" or r["avg"]["REB"] >= 4):
@@ -708,6 +709,72 @@ def role_tonight(date, legs, night=None, min_minutes=20):
 
 
 ELITE_BIG_REB = 10.0
+
+
+_STARTERS = {}
+
+
+def starters_data(season):
+    """data/starters/<season>.json from tools/fetch_starters.py (run on the Mac), or {}."""
+    if season not in _STARTERS:
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "starters",
+                            f"{season}.json")
+        try:
+            _STARTERS[season] = json.load(open(path))
+        except Exception:                                # noqa: BLE001
+            _STARTERS[season] = {}
+    return _STARTERS[season]
+
+
+def lineup_flags(pid, date, season, rows_for=None, data=None):
+    """karma, 26 Dec: Hartenstein's job changed once Mara started next to him (threes up, rebounds split). A NEW
+    starting partner (started with him in 3+ of his last 5 starts, under half of his earlier ones) and how his
+    numbers move in starts with that partner v starts without: flags rebounds -1.5 or worse, points +/-3, three
+    attempts +1. Needs data/starters (tools/fetch_starters.py); untested against prices until that data is in,
+    so information only."""
+    import prop_context as pc
+    data = data if data is not None else starters_data(season)
+    if not data:
+        return []
+    rows_for = rows_for or pc.rows_for
+    day = dt.date.fromisoformat(date)
+    me = str(pid)
+    starts = []                                          # (date, game_id, set of fellow starters)
+    for gid, g in data.items():
+        for t in g["teams"].values():
+            if me in t["starters"]:
+                d = dt.datetime.strptime(g["date"][:10], "%Y-%m-%d").date()
+                if d < day:
+                    starts.append((d, gid, set(t["starters"]) - {me}))
+    starts.sort()
+    if len(starts) < 8:
+        return []
+    last, earlier = starts[-5:], starts[:-5]
+    count = {}
+    for _, _, mates in last:
+        for m in mates:
+            count[m] = count.get(m, 0) + 1
+    logs = {pc._date(r): r for r in rows_for(pid, [season]) if (r.get("MIN") or 0) > 0}
+    flags = []
+    for m, n in count.items():
+        before = sum(m in mates for _, _, mates in earlier) / len(earlier)
+        if n < 3 or before >= 0.5:
+            continue
+        w = [logs[d] for d, _, mates in starts if m in mates and d in logs]
+        wo = [logs[d] for d, _, mates in starts if m not in mates and d in logs]
+        if len(w) < 3 or len(wo) < 3:
+            continue
+        a = lambda g, k: sum(r.get(k) or 0 for r in g) / len(g)   # noqa: E731
+        bits = []
+        if a(w, "REB") - a(wo, "REB") <= -1.5:
+            bits.append(f"rebounds {a(w, 'REB') - a(wo, 'REB'):+.1f}")
+        if abs(a(w, "PTS") - a(wo, "PTS")) >= 3:
+            bits.append(f"points {a(w, 'PTS') - a(wo, 'PTS'):+.1f}")
+        if a(w, "FG3A") - a(wo, "FG3A") >= 1:
+            bits.append(f"three attempts {a(w, 'FG3A') - a(wo, 'FG3A'):+.1f}")
+        if bits:
+            flags.append(f"new starting partner {player_name(int(m))} ({len(w)} starts): " + ", ".join(bits) + " (info)")
+    return flags
 
 
 def history_flags(pid, date, season, opp, rows_for=None):
