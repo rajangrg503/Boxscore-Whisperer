@@ -721,7 +721,9 @@ def role_tonight(date, legs, night=None, min_minutes=20):
         r["flags"] = []
         try:
             r["flags"] += history_flags(r["pid"], date, pc_season(date), r["opp"])
-            r["flags"] += lineup_flags(r["pid"], date, pc_season(date))
+            # lineup_flags (new starting partner) tested 26 Dec on 457 games of starters v Sportsbet overs: rebounds
+            # down -10.6% (802), points +3 -4.8% (1346), three attempts +1 -15.2% (853) -- no edge, the market prices
+            # starting changes. Kept as a function, not shown.
         except Exception:                                # noqa: BLE001
             pass
         if r["pid"] in TRAPPED_STARS:
@@ -770,8 +772,8 @@ def lineup_flags(pid, date, season, rows_for=None, data=None):
     """karma, 26 Dec: Hartenstein's job changed once Mara started next to him (threes up, rebounds split). A NEW
     starting partner (started with him in 3+ of his last 5 starts, under half of his earlier ones) and how his
     numbers move in starts with that partner v starts without: flags rebounds -1.5 or worse, points +/-3, three
-    attempts +1. Needs data/starters (tools/fetch_starters.py); untested against prices until that data is in,
-    so information only."""
+    attempts +1. Needs data/starters (tools/fetch_starters.py). Tested 26 Dec: no edge against prices (see
+    role_tonight), so not shown."""
     import prop_context as pc
     data = data if data is not None else starters_data(season)
     if not data:
