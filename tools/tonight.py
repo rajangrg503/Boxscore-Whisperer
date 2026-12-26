@@ -115,12 +115,18 @@ def main_line(legs, pid, stat):
 
 ROLE_MIN_GAMES = 3      # games without tonight's key absentee before his role is read from them
 KEY_OUT_MIN = 24        # an absent teammate is "key" if he averaged this many minutes
+ROLE_SHRINK = 5         # several absentees: weight n/(n+5) on the games without all of them
+ROLE_SHIFT_FLAG = 1.5   # flag a role change of this many points v the single-absentee read
 
 
 def role_avgs(pid, date, season, out_pids, rows_for=None):
     """His averages in his CURRENT role (karma, 24 Dec: "until Johnson comes back, how would you define his
-    role?"): if a key teammate (24+ min) is out tonight, his games this season without the most-used one of
-    them, when there are 3+; otherwise his season (season_avgs). Returns (avgs, note)."""
+    role?"). If key teammates (KEY_OUT_MIN+ min) are out tonight, his games this season without ALL of them
+    (karma, 26 Dec: McCain without Ajay was the read the screen missed while it looked only at Holmgren); when
+    fewer than ROLE_MIN_GAMES such games exist, the subset of absentees covering the most of their minutes
+    that still leaves ROLE_MIN_GAMES. A game counts as "without" someone only once he had played for the team
+    that season. Otherwise his season (season_avgs). Returns (avgs, note)."""
+    import itertools
     import prop_context as pc
     rows_for = rows_for or pc.rows_for
     day = dt.date.fromisoformat(date)
@@ -129,18 +135,58 @@ def role_avgs(pid, date, season, out_pids, rows_for=None):
         return None, ""
     key = []
     for o in out_pids or ():
+        if o == pid:
+            continue
         theirs = [r for r in rows_for(o, [season]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day]
         if theirs and sum(r["MIN"] for r in theirs) / len(theirs) >= KEY_OUT_MIN:
-            key.append((sum(r["MIN"] for r in theirs) / len(theirs), o, theirs))
+            key.append((sum(r["MIN"] for r in theirs) / len(theirs), o, {pc._date(r) for r in theirs}))
     avg = lambda games: {k: sum(r.get(k) or 0 for r in games) / len(games)   # noqa: E731
-                         for k in ("PTS", "REB", "AST", "FG3M", "FG3A", "MIN")}
-    for _, o, theirs in sorted(key, key=lambda t: -t[0]):
-        played = {pc._date(r) for r in theirs}
-        first = min(played)
-        without = [r for r in mine if pc._date(r) not in played and pc._date(r) >= first]
-        if len(without) >= ROLE_MIN_GAMES:
-            return avg(without), f"without {o} ({len(without)} games)"
-    return avg(mine), ""
+                         for k in ("PTS", "REB", "AST", "FG3M", "FG3A", "FGA", "MIN")}
+    key.sort(key=lambda t: -t[0])
+    best = None
+    for n in range(len(key), 0, -1):
+        for combo in itertools.combinations(key, n):
+            without = [r for r in mine if all(pc._date(r) not in pl and pc._date(r) >= min(pl) for _, _, pl in combo)]
+            if len(without) < ROLE_MIN_GAMES:
+                continue
+            score = (sum(m for m, _, _ in combo), len(without))
+            if best is None or score > best[0]:
+                best = (score, combo, without)
+        if best:
+            break
+    if not best:
+        return avg(mine), ""
+    _, combo, without = best
+    names = ", ".join(player_name(o) for _, o, _ in combo)
+    multi = avg(without)
+    if len(combo) == 1:
+        return multi, f"without {names} ({len(without)} games)"
+    # Several absentees: the games without all of them are few, so shrink toward his games without the single
+    # most-used absentee (the old read). Backtest 15 Nov-24 Dec, 286 player-games where the two differ
+    # (claude/multi-absentee-backtest-2026-12-26.md): unshrunk points MAE 5.25 v 5.34 but rebounds/assists worse
+    # (2.03 v 1.93, 1.77 v 1.61); shrunk at n/(n+5): points 5.21, rebounds 1.94, threes 1.01 v 1.03. When it
+    # said +2 points or more (65), the player beat the old read by 1.7 on average. Assists keep the old read.
+    single = None
+    top_m, top_o, top_pl = key[0]
+    w1 = [r for r in mine if pc._date(r) not in top_pl and pc._date(r) >= min(top_pl)]
+    single = avg(w1) if len(w1) >= ROLE_MIN_GAMES else avg(mine)
+    wt = len(without) / (len(without) + ROLE_SHRINK)
+    out = {k: single[k] + (multi[k] - single[k]) * wt for k in multi}
+    out["AST"] = single["AST"]
+    shift = out["PTS"] - single["PTS"]
+    note = f"without {names} ({len(without)} games)"
+    if abs(shift) >= ROLE_SHIFT_FLAG:
+        note += f", {shift:+.1f} pts v without {player_name(top_o)} alone"
+    return out, note
+
+
+def player_name(pid):
+    try:
+        from nba_api.stats.static import players
+        p = players.find_player_by_id(pid)
+        return p["full_name"].split()[-1] if p else str(pid)
+    except Exception:                                    # noqa: BLE001
+        return str(pid)
 
 
 _NAME_PID = None

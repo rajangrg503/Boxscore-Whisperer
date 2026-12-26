@@ -181,7 +181,8 @@ def test_sgm_legs_follow_the_job():
     assert sorted((x["pid"], x["stat"]) for x in got) == [(1, "PTS"), (2, "REB")]
 
 
-def test_role_avgs_use_games_without_the_key_absentee():
+def test_role_avgs_use_games_without_the_key_absentee(monkeypatch):
+    monkeypatch.setattr(tn, "player_name", lambda pid: str(pid))
     import datetime as _dt
     def g(day, mins, pts):
         return {"GAME_DATE": f"Dec {day:02d}, 2026", "MIN": mins, "PTS": pts, "REB": 3, "AST": 4, "FG3M": 1, "FG3A": 3}
@@ -224,3 +225,23 @@ def test_role_tonight_main_is_what_stands_out_most_for_his_position(monkeypatch)
     rows = {r["player"]: r for r in tn.role_tonight("2026-12-25", legs)}
     assert rows["Murray"]["main"] == "PTS" and rows["Murray"]["second"] == "FG3M"
     assert rows["Big"]["main"] == "REB" and rows["Big"]["in_game"] == ["REB"]
+
+
+def test_role_avgs_uses_all_key_absentees_and_shrinks(monkeypatch):
+    import datetime as _dt
+    D = lambda n: {"GAME_DATE": (_dt.date(2026, 11, 1) + _dt.timedelta(days=n)).strftime("%b %d, %Y")}  # noqa: E731
+    me, a, b = 1, 2, 3
+    rows = {me: [], a: [], b: []}
+    for n in range(20):                       # A plays days 0-9, B plays days 0-4 and 15-19
+        played_a, played_b = n < 10, n < 5 or n >= 15
+        pts = 30 if not played_a and not played_b else 20 if not played_a else 12
+        rows[me].append({**D(n), "MIN": 30, "PTS": pts, "REB": 5, "AST": 4, "FG3M": 2, "FG3A": 5, "FGA": 12})
+        if played_a: rows[a].append({**D(n), "MIN": 30, "PTS": 20})
+        if played_b: rows[b].append({**D(n), "MIN": 28, "PTS": 15})
+    rf = lambda pid, seasons: rows[pid]       # noqa: E731
+    monkeypatch.setattr(tn, "player_name", lambda pid: {2: "A", 3: "B"}[pid])
+    avg, note = tn.role_avgs(me, "2026-11-25", "2026-27", [a, b], rows_for=rf)
+    # without A alone (days 10-19): 30 x5 and 20 x5 -> 25; without both (days 10-14): 30 over 5 games
+    assert "without A, B (5 games)" in note
+    assert abs(avg["PTS"] - (25 + (30 - 25) * 5 / 10)) < 0.01   # shrunk n/(n+5)
+    assert "pts v without A alone" in note
