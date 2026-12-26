@@ -853,9 +853,13 @@ with jobs_tab:
     shown = [r for r in jrows if (j_game == "All games" or r["game"] == j_game)
              and not (hide_thin and r["kind"] == "straight"
                       and ("thin" in r["flags"] or any("skip" in f for f in r["flags"])))]
-    for kind_, title in (("straight", "Straights ($2)"), ("rebounder", "Rebounder legs (multi/SGM, +10%)"),
+    for kind_, title in (("straight", "Straights ($2)"),
+                         ("job leg", "Job legs, whatever the price (karma, 27 Dec: price picks the rung, not the player)"),
+                         ("rebounder", "Rebounder legs (multi/SGM, +10%)"),
                          ("playmaker", "Playmaker assists (multi/SGM legs)")):
-        part = sorted([r for r in shown if r["kind"] == kind_], key=lambda r: -r["edge"])
+        part = [r for r in shown if r["kind"] == kind_]
+        if kind_ != "job leg":                           # job legs keep tonight.py's order: glue RA first, then role gap
+            part = sorted(part, key=lambda r: -r["edge"])
         st.subheader(title)
         if not part:
             st.info("None right now." + (" Untick 'Hide thin picks' to see the thin ones." if kind_ == "straight" else ""))
