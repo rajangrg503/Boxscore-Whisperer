@@ -854,10 +854,11 @@ def history_flags(pid, date, season, opp, rows_for=None):
             flags.append(f"three attempts up: {a5:.1f} last 5 v {aS:.1f}")
     if len(cur) >= 5 and opp:
         savg = sum(r["PTS"] for r in cur) / len(cur)
-        # only games for his CURRENT team (karma, 27 Dec: Naz's "plays down v ATL" was 4 Minnesota bench games
-        # out of 6; a different team is a different role)
-        team = (cur[-1].get("MATCHUP") or "")[:3]
-        vs = [r for r in g if (r.get("MATCHUP") or "")[-3:] == opp and (r.get("MATCHUP") or "")[:3] == team][-6:]
+        # Any team, on purpose. Tested 27 Dec (1 Nov-25 Dec, points overs 1.40-6.00, all -10.1%, 14316): any team
+        # "plays down" -16.1% (2620); current team only -10.0% (1948, no better than all); current team in games
+        # without tonight's key absentees -9.2% (1001). The games from another team are the strongest part:
+        # flagged on them only -29.6% (721; Nov -26%, Dec -34%) -- players who moved up a role (Naz: Minnesota bench).
+        vs = [r for r in g if (r.get("MATCHUP") or "")[-3:] == opp][-6:]
         if len(vs) >= 3 and savg > 0:
             v = sum(r["PTS"] for r in vs) / len(vs)
             if v <= 0.8 * savg:
