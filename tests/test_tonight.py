@@ -245,3 +245,24 @@ def test_role_avgs_uses_all_key_absentees_and_shrinks(monkeypatch):
     assert "without A, B (5 games)" in note
     assert abs(avg["PTS"] - (25 + (30 - 25) * 5 / 10)) < 0.01   # shrunk n/(n+5)
     assert "pts v without A alone" in note
+
+
+def test_role_tonight_flags_elite_bigs_on_both_sides(monkeypatch):
+    import types, sys
+    legs = [{"game": "SAS@NYK", "team": "SAS", "pid": 1, "player": "Wemby"},
+            {"game": "SAS@NYK", "team": "SAS", "pid": 2, "player": "Harris"},
+            {"game": "SAS@NYK", "team": "NYK", "pid": 3, "player": "Towns"},
+            {"game": "SAS@NYK", "team": "NYK", "pid": 4, "player": "Brunson"}]
+    avgs = {1: {"PTS": 30, "REB": 13, "AST": 3, "FG3M": 2, "FG3A": 5, "MIN": 33},
+            2: {"PTS": 10, "REB": 6.6, "AST": 2, "FG3M": 1, "FG3A": 3, "MIN": 25},
+            3: {"PTS": 22, "REB": 16, "AST": 4, "FG3M": 1, "FG3A": 3, "MIN": 35},
+            4: {"PTS": 25, "REB": 2.8, "AST": 6, "FG3M": 2, "FG3A": 6, "MIN": 34}}
+    monkeypatch.setattr(tn, "role_avgs", lambda pid, *a, **k: (avgs[pid], ""))
+    monkeypatch.setattr(tn, "out_pids", lambda *a, **k: set())
+    monkeypatch.setattr(tn, "in_his_game", lambda st, a, pid, season: a.get(st, 0) > 0)
+    monkeypatch.setattr(tn, "play_label", lambda *a: "x")
+    fake = types.SimpleNamespace(opponent_allows=lambda s: ({}, lambda pid: "big" if pid in (1, 3) else "wing"))
+    monkeypatch.setitem(sys.modules, "game_read", fake)
+    rows = {r["player"]: r for r in tn.role_tonight("2026-12-25", legs)}
+    assert rows["Harris"]["flags"] and rows["Wemby"]["flags"] and rows["Towns"]["flags"]
+    assert rows["Brunson"]["flags"] == []          # under 4 rebounds: not a rebounder

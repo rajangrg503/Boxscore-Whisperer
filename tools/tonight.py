@@ -687,7 +687,23 @@ def role_tonight(date, legs, night=None, min_minutes=20):
                              "main": ranked[0] if ranked else None, "second": ranked[1] if len(ranked) > 1 else None,
                              "both": both,
                              "in_game": ranked})
+    # The rebounding picture (karma, 26 Dec: with elite rebounding bigs on both sides they box each other out and
+    # the long ones go to the wings). Backtest 15 Nov-25 Dec v Sportsbet prices, rebound overs 1.40-4.00
+    # (claude/rebounding-picture-backtest-2026-12-26.md): both teams with a 10+ rebound big -> bigs +8.2% (261),
+    # wings/guards (4+ reb) -1% v -15% otherwise (336 v 2457), backed wings +20% (51). Rejected: "lone big v two
+    # bigs" (-18%, 281) and "opponent missing a big" (-8%: the market prices it).
+    elite = {}
+    for r in rows:
+        if r["type"] == "big" and r["avg"]["REB"] >= ELITE_BIG_REB and r["avg"]["MIN"] >= 18:
+            elite.setdefault(r["game"], set()).add(r["team"])
+    for r in rows:
+        r["flags"] = []
+        if len(elite.get(r["game"], ())) == 2 and (r["type"] == "big" or r["avg"]["REB"] >= 4):
+            r["flags"].append("elite bigs both sides: rebound overs up")
     return sorted(rows, key=lambda r: (r["game"], r["team"], -r["avg"]["MIN"]))
+
+
+ELITE_BIG_REB = 10.0
 
 
 def job_rows(date, legs, night):
@@ -795,7 +811,8 @@ def main(argv=None):
             mn = f"{r['minutes'][0]} v {r['minutes'][1]} min" if r["minutes"] else f"{r['avg']['MIN']:.0f} min"
             print(f"  {r['team']} {r['player']:24s} {r['type']:5s} {r['plays']:22s} {'BOTH' if r['both'] else 'MAIN'} {word[r['main']]:9s} {'and ' if r['both'] else 'then'} {word[r['second']]:9s}"
                   f" | {r['avg']['PTS']}p {r['avg']['REB']}r {r['avg']['AST']}a {r['avg']['FG3M']}3s, {mn}"
-                  f" | v {r['opp']}: pts {e['PTS']:+d}% reb {e['REB']:+d}% ast {e['AST']:+d}%" + (f" | {r['note']}" if r["note"] else ""))
+                  f" | v {r['opp']}: pts {e['PTS']:+d}% reb {e['REB']:+d}% ast {e['AST']:+d}%" + (f" | {r['note']}" if r["note"] else "")
+                  + (f" | FLAG {'; '.join(r['flags'])}" if r.get("flags") else ""))
         return 0
     if not legs:
         print(f"No saved Sportsbet lines for {date}. Is the lines job running? (python3 tools/line_snapshot.py)")

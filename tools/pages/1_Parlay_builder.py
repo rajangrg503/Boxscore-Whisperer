@@ -835,6 +835,7 @@ with role_tab:
               "Pts / Reb / Ast / 3s": f"{r['avg']['PTS']} / {r['avg']['REB']} / {r['avg']['AST']} / {r['avg']['FG3M']}",
               "Minutes": (f"{r['minutes'][0]} v {r['minutes'][1]}" if r.get("minutes") else f"{r['avg']['MIN']:.0f}"),
               "Defence gives (pts / reb / ast)": f"{r['opp_effect']['PTS']:+d}% / {r['opp_effect']['REB']:+d}% / {r['opp_effect']['AST']:+d}%",
+              "Tonight": "; ".join(r.get("flags") or []),
               "Role from": r["note"] or "season"} for r in shown],
             hide_index=True, width="stretch")
 
