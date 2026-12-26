@@ -854,7 +854,10 @@ def history_flags(pid, date, season, opp, rows_for=None):
             flags.append(f"three attempts up: {a5:.1f} last 5 v {aS:.1f}")
     if len(cur) >= 5 and opp:
         savg = sum(r["PTS"] for r in cur) / len(cur)
-        vs = [r for r in g if (r.get("MATCHUP") or "")[-3:] == opp][-6:]
+        # only games for his CURRENT team (karma, 27 Dec: Naz's "plays down v ATL" was 4 Minnesota bench games
+        # out of 6; a different team is a different role)
+        team = (cur[-1].get("MATCHUP") or "")[:3]
+        vs = [r for r in g if (r.get("MATCHUP") or "")[-3:] == opp and (r.get("MATCHUP") or "")[:3] == team][-6:]
         if len(vs) >= 3 and savg > 0:
             v = sum(r["PTS"] for r in vs) / len(vs)
             if v <= 0.8 * savg:
@@ -864,8 +867,8 @@ def history_flags(pid, date, season, opp, rows_for=None):
     return flags
 
 
-GLUE_REB, GLUE_AST = 6.0, 4.0
-NEW_ROLE_GAMES = 5      # "new role: bet early" only while the absence is fresh (the market catches up)   # "rebounds then assists" players: RA is what they do (karma, 27 Dec: Dyson)
+GLUE_REB, GLUE_AST = 6.0, 4.0   # "rebounds then assists" players: RA is what they do (karma, 27 Dec: Dyson)
+NEW_ROLE_GAMES = 5      # "new role: bet early" only while the absence is fresh (the market catches up)
 
 
 def job_legs(date, gl, jobs, avgs_of):
