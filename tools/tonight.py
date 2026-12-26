@@ -91,6 +91,32 @@ def is_strength(stat, avgs):
     return avgs.get(key, 0) >= at_least
 
 
+ROLE_STRENGTH_NOTE = "his job tonight, under the season strength bar: paper test"
+
+
+def strength_avgs(gl, pids, date, avgs_of):
+    """Averages for the strength check: his CURRENT role (role_avgs, games without tonight's key absentees), else
+    his season (karma, 27 Dec: Dort 15+ PTS @3.04 backed +0.13 with Johnson, McCollum, Wiggins out -- 14.5 a game
+    in that role v 10.4 season -- was blocked by the season 15+ ppg strength test). Returns (avgs, role_only):
+    role_only = {(pid, stat)} where only the current role makes it his strength. Not backtested: paper record."""
+    season = pc_season(date)
+    team_of = {x["pid"]: x.get("team") for x in gl}
+    outs = {t: out_pids(gl, t) for t in {t for t in team_of.values() if t}}
+    out, role_only = {}, set()
+    for pid in pids:
+        sa = avgs_of(pid)
+        try:
+            ra = role_avgs(pid, date, season, outs.get(team_of.get(pid), []))[0]
+        except Exception:                                # noqa: BLE001
+            ra = None
+        out[pid] = ra or sa
+        if sa:
+            for st in STRENGTH:
+                if not is_strength(st, sa):
+                    role_only.add((pid, st))
+    return out, role_only
+
+
 PLAYMAKER_AST = 7.0     # elite playmakers: assists legs at 1.50-3.00 returned +21% (97), +23% at the bar (47)
 THREE_SHARE = 0.35   # threes only for players who get 35%+ of their points from threes (karma: Luka/Murray yes, SGA no)
 # Backtest, backed threes straights 3.00-6.00: under 25% of points from threes -41% (37); 35-45% at the bar +19% (29);
@@ -346,14 +372,18 @@ def straights(legs, top=6, avgs=None, jobs=None):
     """One backed over per (player, stat) at 3.00-6.00: the LOWEST backed rung still at 3.00+, only on the
     player's strength stat (see STRENGTH) and, given `jobs` (team_roles), only his one job on the team,
     biggest edge first. Edges under +0.10 are marked thin.
-    `avgs` maps pid to season_avgs(); without it every player counts as playing to his strength."""
+    `avgs` maps pid to season_avgs(); without it every player counts as playing to his strength.
+    With `jobs`, his job on the team tonight (current role) decides, not the season strength thresholds (karma,
+    27 Dec: Dort 15+ @3.04, +0.13, was his job with Johnson/McCollum/Wiggins out but blocked by 15+ ppg season;
+    the job rule replaced the thresholds on 24 Dec, strength-filter-backtest Version 2). Picks under the season
+    bar carry ROLE_STRENGTH_NOTE: paper test."""
     avgs = avgs or {}
     lowest = {}
     for x in legs:
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in STRAIGHT_STATS
                 or x.get("is_out") or not (STRAIGHT_LO <= x["price"] <= STRAIGHT_HI)
-                or not is_strength(x["stat"], avgs.get(x["pid"]))
-                or (jobs is not None and x["pid"] in jobs and x["stat"] not in jobs[x["pid"]])):
+                or (x["stat"] not in jobs[x["pid"]] if jobs is not None and x["pid"] in jobs
+                    else not is_strength(x["stat"], avgs.get(x["pid"])))):
             continue
         k = (x["pid"], x["stat"])
         if k not in lowest or x["th"] < lowest[k]["th"]:
@@ -961,9 +991,12 @@ def job_rows(date, legs, night):
             jobs.update(j_)
             new_role.update(n_)
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
-        for x in straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs):
+        s_av, role_only = strength_avgs(gl, cand, date, avgs_of)
+        for x in straights(gl, avgs=s_av, jobs=jobs):
             av = avgs_of(x["pid"])
             flags = rule_flags(x, new_team=moved.get(x["pid"]) == x.get("team"))
+            if (x["pid"], x["stat"]) in role_only:
+                flags.append(ROLE_STRENGTH_NOTE)
             if x["stat"] == "FG3M" and (main_line(gl, x["pid"], "FG3M") or 0) >= THREES_MAIN_SKIP:
                 flags.append("main threes line 3.5+: -36%, skip")
             if far_rung(x, av):
@@ -1091,7 +1124,8 @@ def main(argv=None):
             jobs.update(j_)
             new_role.update(n_)
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
-        st = straights(gl, avgs={pid: avgs_of(pid) for pid in cand}, jobs=jobs)
+        s_av, role_only = strength_avgs(gl, cand, date, avgs_of)
+        st = straights(gl, avgs=s_av, jobs=jobs)
         print("  Straights 3.00-6.00 (his job on his team tonight, backed, lowest rung 3.00+; $2):")
         for x in st or []:
             extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
@@ -1103,6 +1137,8 @@ def main(argv=None):
                 extra.append(FAR_NOTE)
             if x["stat"] in new_role.get(x["pid"], ()):
                 extra.append(NEW_ROLE_NOTE)
+            if (x["pid"], x["stat"]) in role_only:
+                extra.append(ROLE_STRENGTH_NOTE)
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
                      + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)
