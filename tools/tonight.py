@@ -709,6 +709,10 @@ def role_tonight(date, legs, night=None, min_minutes=20):
         if x["pid"] in names and not x.get("is_out") and x.get("team"):
             stoppers.setdefault((x["game"], x["team"]), set()).add(names[x["pid"]])
     stoppers = {k: sorted(v) for k, v in stoppers.items()}
+    team_outs = {}
+    for g in {x["game"] for x in legs}:
+        for t in g.split("@"):
+            team_outs[t] = set(out_pids([x for x in legs if x["game"] == g], t))
     elite = {}
     for r in rows:
         if r["type"] == "big" and r["avg"]["REB"] >= ELITE_BIG_REB and r["avg"]["MIN"] >= 18:
@@ -720,6 +724,11 @@ def role_tonight(date, legs, night=None, min_minutes=20):
             r["flags"] += lineup_flags(r["pid"], date, pc_season(date))
         except Exception:                                # noqa: BLE001
             pass
+        if r["pid"] in TRAPPED_STARS:
+            r["flags"].append("trapped star: skip his assist overs (-19%)")
+        star_out = [TRAPPED_STARS[o] for o in team_outs.get(r["team"], ()) if o in TRAPPED_STARS]
+        if star_out:
+            r["flags"].append(f"{star_out[0]} out: teammates' threes/assists overs up (small sample, info)")
         if r["plays"].startswith("creator") and len(stoppers.get((r["game"], r["opp"]), ())) >= 2:
             r["flags"].append(f"faces stoppers ({', '.join(stoppers[(r['game'], r['opp'])])}): lean assists over "
                               "points (info)")
@@ -735,6 +744,11 @@ STOPPERS = ["Ausar Thompson", "Alex Caruso", "Ziaire Williams", "Matisse Thybull
             "Amen Thompson", "Tari Eason", "Dillon Brooks", "Luguentz Dort", "Dyson Daniels", "Stephon Castle",
             "Ronald Holland II", "Victor Wembanyama", "Derrick White", "Jayson Tatum", "Jordan Walsh", "Kris Dunn",
             "Derrick Jones Jr."]
+# karma (26 Dec): most teams trap or send extra help only at SGA and Luka among guards, plus Wemby and Jokic.
+# Backtest 1 Nov-22 Dec, overs 1.40-6.00: the stars' own assist overs -19% (269); their teammates' overs with
+# the star playing -11% points, -12% threes (the market already expects the open looks); with the star OUT,
+# teammates' threes +23% (102) and assists +25% (68), small samples (Luka out -> Grimes/Reaves on Christmas).
+TRAPPED_STARS = {1628983: "SGA", 1629029: "Luka", 1641705: "Wemby", 203999: "Jokic"}
 
 
 _STARTERS = {}
