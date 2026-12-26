@@ -698,12 +698,59 @@ def role_tonight(date, legs, night=None, min_minutes=20):
             elite.setdefault(r["game"], set()).add(r["team"])
     for r in rows:
         r["flags"] = []
+        try:
+            r["flags"] += history_flags(r["pid"], date, pc_season(date), r["opp"])
+        except Exception:                                # noqa: BLE001
+            pass
         if len(elite.get(r["game"], ())) == 2 and (r["type"] == "big" or r["avg"]["REB"] >= 4):
             r["flags"].append("elite bigs both sides: rebound overs up")
     return sorted(rows, key=lambda r: (r["game"], r["team"], -r["avg"]["MIN"]))
 
 
 ELITE_BIG_REB = 10.0
+
+
+def history_flags(pid, date, season, opp, rows_for=None):
+    """karma's player reads as flags (26 Dec): a new shot in his game, and how he scores against this team.
+    Backtest 1 Nov-22 Dec v Sportsbet overs 1.40-6.00 (claude/player-history-backtest-2026-12-26.md):
+    - new shooter (under 1 three attempt a game before his last 5, 1.5+ in his last 5; Hartenstein): threes overs
+      58% v 48% implied, +20% (103)
+    - three attempts up 2+ in his last 5: backed threes overs +10% (156)
+    - plays down v this team (points 0.8x his season or less, 3+ games over the last 3 seasons): points overs
+      -16% (2266) v -9% for all points overs -> skip his points
+    - plays up (1.4x+): break-even (+0.3%, 1522), so information only (McDaniels v OKC)."""
+    import prop_context as pc
+    rows_for = rows_for or pc.rows_for
+    day = dt.date.fromisoformat(date)
+    seasons = [season, pc.prev_season(season), pc.prev_season(pc.prev_season(season))]
+    g = []
+    for s_ in seasons:
+        try:
+            g += [r for r in rows_for(pid, [s_]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day]
+        except Exception:                                # noqa: BLE001
+            pass
+    g.sort(key=pc._date)
+    cur = [r for r in g if (r.get("SEASON_ID") or "")[-4:] == season[:4]] or \
+          [r for r in g if pc._date(r) >= day - dt.timedelta(days=200)]
+    flags = []
+    if len(cur) >= 10:
+        a5 = sum(r.get("FG3A") or 0 for r in cur[-5:]) / 5
+        before = cur[:-5]
+        aS = sum(r.get("FG3A") or 0 for r in before) / len(before)
+        if aS < 1.0 and a5 >= 1.5:
+            flags.append(f"new shot: {a5:.1f} three attempts a game last 5 (was {aS:.1f}), threes overs +20%")
+        elif a5 - aS >= 2.0:
+            flags.append(f"three attempts up: {a5:.1f} last 5 v {aS:.1f}")
+    if len(cur) >= 5 and opp:
+        savg = sum(r["PTS"] for r in cur) / len(cur)
+        vs = [r for r in g if (r.get("MATCHUP") or "")[-3:] == opp][-6:]
+        if len(vs) >= 3 and savg > 0:
+            v = sum(r["PTS"] for r in vs) / len(vs)
+            if v <= 0.8 * savg:
+                flags.append(f"plays down v {opp}: {v:.1f} pts in last {len(vs)} v {savg:.1f}, skip points overs")
+            elif v >= 1.4 * savg:
+                flags.append(f"plays up v {opp}: {v:.1f} pts in last {len(vs)} v {savg:.1f} (info)")
+    return flags
 
 
 def job_rows(date, legs, night):

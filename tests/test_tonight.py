@@ -266,3 +266,15 @@ def test_role_tonight_flags_elite_bigs_on_both_sides(monkeypatch):
     rows = {r["player"]: r for r in tn.role_tonight("2026-12-25", legs)}
     assert rows["Harris"]["flags"] and rows["Wemby"]["flags"] and rows["Towns"]["flags"]
     assert rows["Brunson"]["flags"] == []          # under 4 rebounds: not a rebounder
+
+
+def test_history_flags_new_shot_and_plays_down():
+    import datetime as _dt
+    def g(n, opp, pts, fg3a):
+        d = _dt.date(2026, 11, 1) + _dt.timedelta(days=n)
+        return {"GAME_DATE": d.strftime("%b %d, %Y"), "MIN": 30, "PTS": pts, "FG3A": fg3a,
+                "MATCHUP": f"OKC vs. {opp}", "SEASON_ID": "22026"}
+    rows = [g(n, "MIN" if n % 5 == 0 else "LAL", 6 if n % 5 == 0 else 14, 0 if n < 15 else 2) for n in range(20)]
+    flags = tn.history_flags(1, "2026-12-01", "2026-27", "MIN", rows_for=lambda pid, s: rows if s == ["2026-27"] else [])
+    assert any(f.startswith("new shot") for f in flags)
+    assert any(f.startswith("plays down v MIN") for f in flags)
