@@ -379,3 +379,37 @@ def test_fetch_tracking_parse():
     assert ft.parse(res, ("GP", "AST", "POTENTIAL_AST")) == {"1630200": {"GP": 30, "AST": 4.6, "POTENTIAL_AST": 9.9}}
     import datetime as _dt
     assert ft.season_now(_dt.date(2026, 12, 27)) == "2026-27" and ft.season_now(_dt.date(2027, 3, 1)) == "2026-27"
+
+
+def test_defence_angle_shot_mix_opponent_zones_and_rim_protector(monkeypatch):
+    monkeypatch.setattr(tn, "player_name", lambda pid: {7: "Wembanyama", 8: "Kornet"}.get(pid, str(pid)))
+    monkeypatch.setattr(tn, "out_pids", lambda gl, team: [])
+    z = lambda rim, three: {"rim": [rim * 0.6, rim], "paint": [1, 2], "mid": [0, 0], "c3": [0, 0], "ab3": [three * 0.35, three]}   # noqa: E731
+    tdef = {f"T{i}": {"rim": [6 + i * 0.1, 10], "paint": [4, 10], "mid": [4, 10], "c3": [4, 10], "ab3": [3.5, 10 + i]} for i in range(12)}
+    tdef["SAS"] = {"rim": [5.5, 10], "paint": [4, 10], "mid": [4, 10], "c3": [4, 10], "ab3": [3.5, 12]}
+    track = {"zones": {"1": z(3, 5)}, "team_def": tdef,
+             "rim": {"7": {"team": "SAS", "gp": 30, "contests": 7.1, "pct": 0.444, "normal": 0.631},
+                     "8": {"team": "SAS", "gp": 20, "contests": 2.0, "pct": 0.5, "normal": 0.6}}}
+    gl = [{"pid": 7, "team": "SAS", "dtd": True}]
+    out = tn.defence_angle(1, "PTS", "SAS", gl, track)
+    assert out[0] == "his shots: rim 30%, paint 20%, 3s 50%"
+    assert out[1].startswith("SAS allows: rim 55% (1st stingiest of 13); 3s ")
+    assert "3PA a game" in out[1]
+    assert out[2] == "rim protector: Wembanyama 7.1 contests, 44% v 63% (DTD)"
+    three = tn.defence_angle(1, "FG3M", "SAS", gl, track)
+    assert len(three) == 2 and three[1].startswith("SAS allows: 3s ")
+
+
+def test_fetch_tracking_parse_zones():
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location("ft", os.path.join(os.path.dirname(__file__), "..", "tools", "fetch_tracking.py"))
+    ft = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ft)
+    res = {"resultSets": {"headers": [{"name": "SHOT_CATEGORY", "columnsToSkip": 6, "columnSpan": 3,
+                                        "columnNames": ["Restricted Area", "In The Paint (Non-RA)", "Mid-Range", "Left Corner 3",
+                                                        "Right Corner 3", "Above the Break 3", "Backcourt", "Corner 3"]},
+                                       {"name": "columns", "columnNames": []}],
+                          "rowSet": [[1630168, "Onyeka Okongwu", 1, "ATL", 26, "O", 2.2, 2.9, 0.747, 1.5, 2.6, 0.57, 0.1, 0.2, 0.4,
+                                      0.1, 0.3, 0.222, 0.1, 0.5, 0.286, 1.9, 5.2, 0.359, 0, 0, 0, 0.2, 0.8, 0.261]]}}
+    assert ft.parse_zones(res) == {"1630168": {"rim": [2.2, 2.9], "paint": [1.5, 2.6], "mid": [0.1, 0.2],
+                                               "ab3": [1.9, 5.2], "c3": [0.2, 0.8]}}

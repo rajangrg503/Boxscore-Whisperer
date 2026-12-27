@@ -922,6 +922,59 @@ def minutes_angle(pid, team, date, season, data=None):
     return out
 
 
+ANGLE_ZONE_SHARE = 0.25   # a zone that's 25%+ of his shots is one of "his" zones
+ANGLE_INSIDE = 0.35       # rim + paint 35%+ of his shots: name the opponent's rim protectors
+ANGLE_RIM_CONTESTS = 4.0  # a rim protector contests this many shots within 6 ft a game
+
+
+def _ordinal(n):
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def defence_angle(pid, stat, opp, gl, track):
+    """karma, 27 Dec: "do defense check angle" (Okongwu's points v the Spurs: who's at the rim?). His shot mix by
+    zone; how the opponent defends his main zones (FG% allowed and its rank, 1st = stingiest; for threes also how
+    many they allow); and, when he lives inside, the opponent's active rim protectors (contests within 6 ft a
+    game, % allowed v those shooters' normal %). Needs data/tracking (tools/fetch_tracking.py)."""
+    zones, tdef, rim = track.get("zones") or {}, track.get("team_def") or {}, track.get("rim") or {}
+    mine = zones.get(str(pid))
+    if not mine or not opp:
+        return []
+    fga = lambda z, k: (z.get(k) or [0, 0])[1]   # noqa: E731
+    fgm = lambda z, k: (z.get(k) or [0, 0])[0]   # noqa: E731
+    total = sum(fga(mine, k) for k in ("rim", "paint", "mid", "c3", "ab3"))
+    if total < 3:
+        return []
+    groups = {"rim": ("rim",), "paint": ("paint",), "mid": ("mid",), "3s": ("c3", "ab3")}
+    share = {g: sum(fga(mine, k) for k in ks) / total for g, ks in groups.items()}
+    out = ["his shots: " + ", ".join(f"{g} {share[g]:.0%}" for g in groups if share[g] >= 0.05)]
+    mainz = [g for g in groups if share[g] >= ANGLE_ZONE_SHARE] if stat != "FG3M" else ["3s"]
+    if opp in tdef and len(tdef) >= 10:
+        bits = []
+        for g in mainz:
+            pct = lambda t: (sum(fgm(t, k) for k in groups[g]) / max(sum(fga(t, k) for k in groups[g]), 0.1))   # noqa: E731
+            vals = sorted(pct(t) for t in tdef.values())
+            mine_pct = pct(tdef[opp])
+            rank = vals.index(mine_pct) + 1
+            bit = f"{g} {mine_pct:.0%} ({_ordinal(rank)} stingiest of {len(vals)})"
+            if g == "3s":
+                vol = sorted((sum(fga(t, k) for k in groups[g]) for t in tdef.values()), reverse=True)
+                v = sum(fga(tdef[opp], k) for k in groups[g])
+                bit += f", {v:.0f} 3PA a game ({_ordinal(vol.index(v) + 1)} most)"
+            bits.append(bit)
+        if bits:
+            out.append(f"{opp} allows: " + "; ".join(bits))
+    if share["rim"] + share["paint"] >= ANGLE_INSIDE and stat != "FG3M":
+        outs = set(out_pids(gl, opp)) if gl else set()
+        dtd = {y["pid"] for y in gl if y.get("dtd")}
+        prot = [(r["contests"], q, r) for q, r in rim.items() if r.get("team") == opp and (r.get("contests") or 0)
+                >= ANGLE_RIM_CONTESTS and (r.get("gp") or 0) >= 5 and int(q) not in outs]
+        for c, q, r in sorted(prot, reverse=True)[:2]:
+            out.append(f"rim protector: {player_name(int(q))} {c:.1f} contests, {r['pct']:.0%} v {r['normal']:.0%}"
+                       + (" (DTD)" if int(q) in dtd else ""))
+    return out
+
+
 def angles(x, gl, date, avgs_of, role_a=None, rows_for=None, track=None, starters=None):
     """karma, 27 Dec: attack every builder pick from every angle before money goes on. One list of short
     answers under each straight and job leg:
@@ -959,6 +1012,8 @@ def angles(x, gl, date, avgs_of, role_a=None, rows_for=None, track=None, starter
         out.append(bit + f", last 5: {avg(rows[:5], 'FGA'):.1f}")
     if "FG3M" in stats and rows:
         out.append(f"3PA {avg(rows, 'FG3A'):.1f} season, last 5: {avg(rows[:5], 'FG3A'):.1f}")
+    if ("PTS" in stats or "FG3M" in stats) and track:
+        out += defence_angle(pid, "FG3M" if "PTS" not in stats else stat, opp, gl, track)
     if "AST" in stats:
         if ts and ts.get("POTENTIAL_AST"):
             conv = ts["AST"] / ts["POTENTIAL_AST"] if ts["POTENTIAL_AST"] else 0
