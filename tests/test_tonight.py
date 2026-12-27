@@ -227,6 +227,20 @@ def test_role_tonight_main_is_what_stands_out_most_for_his_position(monkeypatch)
     assert rows["Big"]["main"] == "REB" and rows["Big"]["in_game"] == ["REB"]
 
 
+def test_role_tonight_big_with_a_few_threes_is_not_a_shooter(monkeypatch):
+    import types, sys
+    legs = [{"game": "TOR@ORL", "team": "ORL", "pid": 1, "player": "Carter"}]
+    avgs = {1: {"PTS": 10.0, "REB": 7.0, "AST": 1.2, "FG3M": 1.23, "FG3A": 3.5, "MIN": 30}}
+    monkeypatch.setattr(tn, "role_avgs", lambda pid, *a, **k: (avgs[pid], ""))
+    monkeypatch.setattr(tn, "out_pids", lambda *a, **k: set())
+    monkeypatch.setattr(tn, "in_his_game", lambda st, a, pid, season: a.get(st, 0) > 0)
+    monkeypatch.setattr(tn, "play_label", lambda *a: "x")
+    fake = types.SimpleNamespace(opponent_allows=lambda s: ({}, lambda pid: "big"))
+    monkeypatch.setitem(sys.modules, "game_read", fake)
+    row = tn.role_tonight("2026-12-26", legs)[0]
+    assert row["main"] != "FG3M" and "FG3M" not in row["stand_out"]
+
+
 def test_role_avgs_uses_all_key_absentees_and_shrinks(monkeypatch):
     import datetime as _dt
     D = lambda n: {"GAME_DATE": (_dt.date(2026, 11, 1) + _dt.timedelta(days=n)).strftime("%b %d, %Y")}  # noqa: E731

@@ -649,6 +649,8 @@ def play_label(pid, a, season):
 
 ROLE_STATS = ("PTS", "REB", "AST", "FG3M")
 BOTH_GAP = 0.3     # within 0.3 spreads of each other: dual-role, the matchup decides
+ROLE_THREES_MIN = 1.5  # threes only count as a role at 1.5+ made a game: a big's 1.2 stood out against bigs' 0.9
+                       # and showed "MAIN threes" for Wendell Carter Jr. (7 reb) with Bitadze out (karma, 27 Dec)
 
 
 def role_tonight(date, legs, night=None, min_minutes=20):
@@ -701,6 +703,8 @@ def role_tonight(date, legs, night=None, min_minutes=20):
                     # rebounds count for anyone who averages 6+, putbacks or not: the putback test misses defensive
                     # rebounders (karma, 26 Dec: Hart 9 reb v Wemby; Tatum)
                     ok = in_his_game(st, a, pid, season) or (st == "REB" and a.get("REB", 0) >= 6)
+                    if st == "FG3M" and a.get("FG3M", 0) < ROLE_THREES_MIN:
+                        ok = False
                     if ok and a.get(st, 0) > 0:
                         mu, sd = league[st]
                         z = (a[st] * (1 + eff[st]) * mfac - mu) / sd
