@@ -845,7 +845,10 @@ with jobs_tab:
                "well keeps both; pass-first guards never get threes. Backed straights at 3.00-6.00, lowest rung. "
                "Backtest 1 Nov-22 Dec: in his job +17% (480) v not -13% (522). Playmaker assists (7+ a game) are "
                "multi/SGM legs at 1.50-3.00 (+21%), rebounders' rebounds too (+10%). Threes for stars whose main threes "
-               "line is 3.5+ (Curry) are skipped (-36%): role shooters on o2.5 lines made +32%. Same as `python3 tools/tonight.py` on the Mac.")
+               "line is 3.5+ (Curry) are skipped (-36%): role shooters on o2.5 lines made +32%. Same as `python3 tools/tonight.py` on the Mac. "
+               "Angles (karma, 27 Dec: attack every pick from every angle): minutes (off the bench lately, minutes limit "
+               "after an absence), shots now v season, potential assists, rebound chances and who else rebounds tonight. "
+               "Tracking needs `python3 tools/fetch_tracking.py` on the Mac.")
     jrows = night_data(date, stamp, fitted)[3]
     j_games = ["All games"] + sorted({r["game"] for r in jrows})
     j_game = st.selectbox("Game", j_games, key="pb_jobs_game")
@@ -868,7 +871,8 @@ with jobs_tab:
             [{"Pick": r["pick"] + ("  (already bet on him)" if r["pid"] in BET_PIDS else ""),
               "Game": r["game"], "Price": f"{r['price']:.2f}", "Read": pct(r["read"]),
               "Price implies": pct(1 / r["price"]), "Edge": f"{100 * r['edge']:+.0f}%", "Job": r["job"],
-              "Why": r["why"], "Flags": ", ".join(r["flags"])} for r in part],
+              "Why": r["why"], "Flags": ", ".join(r["flags"]),
+              "Angles": "  ·  ".join(r.get("angles") or [])} for r in part],
             hide_index=True, width="stretch")
 
 with threes_tab:
