@@ -32,8 +32,9 @@ LOG_PATH = os.path.join(ROOT, "logs", "update.log")
 STATS_MAX_AGE_H = 3           # refetch the recent game logs when the last fetch is older than this
 MARGINS_MAX_AGE_H = 20        # re-measure Sportsbet's margins about once a day
 REVIEW_MAX_AGE_H = 20         # grade the newest finished night into the last-7-nights review about once a day
+ANGLES_MAX_AGE_H = 6          # starters + NBA tracking for the every-angle check: a few times a day is plenty
 REVIEW_BUDGET_SECS = 300      # the first run can have weeks of nights to read: do the newest first, rest next time
-STEPS = ("stats", "lines", "injuries", "margins", "review", "suggestions", "feed", "push")
+STEPS = ("stats", "angles", "lines", "injuries", "margins", "review", "suggestions", "feed", "push")
 
 
 def now():
@@ -94,6 +95,30 @@ def step_stats(force=False, status=None):
     if p.returncode != 0:
         return False, f"stats refresh exited {p.returncode} (see logs/update.log)"
     return True, tail or "recent game logs refreshed"
+
+
+def step_angles(force=False, status=None, **_):
+    """Data for the every-angle check (karma, 27 Dec: "can we make the re run automatic?"): who started each
+    game (tools/fetch_starters.py, only new games) and NBA tracking -- potential assists, rebound chances
+    (tools/fetch_tracking.py). stats.nba.com answers only from the Mac, which is where this job runs."""
+    age = age_hours(status or {}, "angles")
+    if not force and age is not None and age < ANGLES_MAX_AGE_H:
+        return True, f"skipped: fetched {age:.1f}h ago"
+    parts, ok = [], True
+    for script, timeout in (("fetch_starters.py", 900), ("fetch_tracking.py", 180)):
+        try:
+            p = subprocess.run([sys.executable, os.path.join(HERE, script)], cwd=ROOT, capture_output=True,
+                               text=True, timeout=timeout)
+            lines = (p.stdout + p.stderr).strip().splitlines()
+            if p.returncode != 0:
+                ok = False
+                parts.append(f"{script} failed: {lines[-1][:80] if lines else p.returncode}")
+            else:
+                parts.append(lines[-1][:80] if lines else f"{script} done")
+        except subprocess.TimeoutExpired:
+            ok = False
+            parts.append(f"{script} timed out")
+    return ok, "; ".join(parts)
 
 
 def step_lines(**_):
@@ -195,7 +220,7 @@ def step_push(status=None, force=False, **_):
     return True, out[-1] if out else "feed pushed (or unchanged)"
 
 
-FUNCS = {"stats": step_stats, "lines": step_lines, "injuries": step_injuries, "margins": step_margins,
+FUNCS = {"stats": step_stats, "angles": step_angles, "lines": step_lines, "injuries": step_injuries, "margins": step_margins,
          "review": step_review, "suggestions": step_suggestions, "feed": step_feed, "push": step_push}
 
 
@@ -225,7 +250,8 @@ class _Lock:
 
 
 def plan(quick=False, push=False):
-    steps = ["lines", "injuries"] if quick else ["stats", "lines", "injuries", "margins", "review", "suggestions", "feed"]
+    steps = ["lines", "injuries"] if quick else ["stats", "angles", "lines", "injuries", "margins", "review", "suggestions",
+                                                 "feed"]
     if push:
         steps.append("feed") if "feed" not in steps else None
         steps.append("push")

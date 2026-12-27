@@ -9,7 +9,7 @@ import update_all as ua  # noqa: E402
 
 
 def test_plan_orders_lines_before_injuries_and_push_last():
-    assert ua.plan() == ["stats", "lines", "injuries", "margins", "review", "suggestions", "feed"]
+    assert ua.plan() == ["stats", "angles", "lines", "injuries", "margins", "review", "suggestions", "feed"]
     assert ua.plan(quick=True) == ["lines", "injuries"]
     assert ua.plan(quick=True, push=True) == ["lines", "injuries", "feed", "push"]
     assert ua.plan(push=True)[-2:] == ["feed", "push"]
@@ -122,3 +122,18 @@ def test_a_failed_push_is_retried_next_time(monkeypatch, tmp_path):
     r1 = ua.run(["push"], funcs={"push": ua.step_push}, status_path=path)
     r2 = ua.run(["push"], funcs={"push": ua.step_push}, status_path=path)
     assert not r1["push"][0] and r2["push"][0] and len(calls) == 2
+
+
+def test_angles_step_runs_both_fetchers_and_skips_when_recent(monkeypatch):
+    ran = []
+
+    class P:
+        returncode, stdout, stderr = 0, "saved 505 players", ""
+
+    monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: ran.append(os.path.basename(cmd[-1])) or P())
+    ok, msg = ua.step_angles(status={})
+    assert ok and ran == ["fetch_starters.py", "fetch_tracking.py"] and "saved 505 players" in msg
+    recent = {"angles": {"at": ua.now().isoformat(timespec="minutes"), "ok": True,
+                         "ok_at": ua.now().isoformat(timespec="minutes")}}
+    ok, msg = ua.step_angles(status=recent)
+    assert ok and msg.startswith("skipped") and len(ran) == 2
