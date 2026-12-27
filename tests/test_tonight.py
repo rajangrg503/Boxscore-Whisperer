@@ -307,3 +307,75 @@ def test_lineup_flags_new_starting_partner(monkeypatch):
                      "FG3A": 2 if with_mara else 0.2})
     flags = tn.lineup_flags(1, "2026-12-01", "2026-27", rows_for=lambda pid, s: logs, data=data)
     assert flags and "new starting partner Mara" in flags[0] and "rebounds -3.0" in flags[0] and "three attempts" in flags[0]
+
+
+def _starters_fixture():
+    # MEM's 12 games: Boozer (1) starts games 0-5, misses 6-9, comes back off the bench in 10-11 on 20 min
+    import datetime as _dt
+    data = {}
+    for n in range(12):
+        d = (_dt.date(2026, 12, 1) + _dt.timedelta(days=n)).isoformat()
+        mins = {"2": 30.0}
+        starters = ["2"]
+        if n < 6:
+            mins["1"] = 31.0
+            starters.append("1")
+        elif n >= 10:
+            mins["1"] = 20.0
+        data[f"g{n}"] = {"date": d, "teams": {"MEM": {"starters": starters, "min": mins}}}
+    return data
+
+
+def test_minutes_angle_flags_bench_and_minutes_limit_after_absence():
+    out = tn.minutes_angle(1, "MEM", "2026-12-20", "2026-27", data=_starters_fixture())
+    assert "off the bench his last 2 games (started 6 of 6 before)" in out
+    assert any("back 2 games from a 4-game absence: 20 min v 31 before (minutes limit?)" in o for o in out)
+    assert tn.minutes_angle(2, "MEM", "2026-12-20", "2026-27", data=_starters_fixture()) == []
+
+
+def test_angles_shows_potential_assists_and_rebound_competition(monkeypatch):
+    monkeypatch.setattr(tn, "player_name", lambda pid: {3: "Claxton", 4: "Giddey", 5: "Duren"}.get(pid, str(pid)))
+    gl = [{"pid": 1, "team": "CHI", "opp": "DET", "game": "DET@CHI", "stat": "AST"},
+          {"pid": 3, "team": "CHI", "opp": "DET", "game": "DET@CHI", "stat": "REB"},
+          {"pid": 4, "team": "CHI", "opp": "DET", "game": "DET@CHI", "stat": "REB"},
+          {"pid": 5, "team": "DET", "opp": "CHI", "game": "DET@CHI", "stat": "REB"}]
+    av = {1: {"REB": 4.0}, 3: {"REB": 9.1}, 4: {"REB": 7.0}, 5: {"REB": 10.5}}
+    track = {"season": {"1": {"AST": 4.6, "POTENTIAL_AST": 9.9, "REB": 4.0, "REB_CHANCES": 7.5, "REB_CHANCE_PCT": 0.53}},
+             "last10": {"1": {"AST": 5.0, "POTENTIAL_AST": 11.2}}}
+    rows = lambda pid, seasons: []                       # noqa: E731
+    a = tn.angles({"pid": 1, "stat": "AST", "team": "CHI", "opp": "DET", "game": "DET@CHI"}, gl, "2026-12-26",
+                  lambda p: av.get(p), rows_for=rows, track=track, starters={})
+    assert a == ["potential ast 9.9 (4.6 made, 46%), last 10: 11.2 (5.0)"]
+    r = tn.angles({"pid": 1, "stat": "RA", "team": "CHI", "opp": "DET", "game": "DET@CHI"}, gl, "2026-12-26",
+                  lambda p: av.get(p), rows_for=rows, track=track, starters={})
+    assert "reb chances 7.5, gets 53%" in r
+    assert "his team's other rebounders: Claxton 9.1, Giddey 7.0" in r
+    assert "DET rebounders: Duren 10.5" in r
+
+
+def test_angles_shots_from_game_logs():
+    rows = [{"GAME_DATE": "Dec 2%d, 2026" % i, "MIN": 30, "FGA": f, "FG3A": 5} for i, f in ((5, 20), (4, 20), (3, 10), (2, 10), (1, 10), (0, 10))]
+    a = tn.angles({"pid": 9, "stat": "PTS", "team": "X", "opp": "Y", "game": "Y@X"}, [], "2026-12-26",
+                  lambda p: None, role_a={"FGA": 15.0}, rows_for=lambda pid, s: rows, track={}, starters={})
+    assert a == ["shots 15.0 FGA now v 13.3 season, last 5: 14.0"]
+    same = tn.angles({"pid": 9, "stat": "PTS", "team": "X", "opp": "Y", "game": "Y@X"}, [], "2026-12-26",
+                     lambda p: None, role_a={"FGA": 13.4}, rows_for=lambda pid, s: rows, track={}, starters={})
+    assert same == ["shots 13.3 FGA season, last 5: 14.0"]
+
+
+def test_angles_says_to_fetch_tracking_when_missing():
+    a = tn.angles({"pid": 1, "stat": "AST", "team": "X", "opp": "Y", "game": "Y@X"}, [], "2026-12-26",
+                  lambda p: None, rows_for=lambda pid, s: [], track={}, starters={})
+    assert a == ["potential ast: run tools/fetch_tracking.py on the Mac"]
+
+
+def test_fetch_tracking_parse():
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location("ft", os.path.join(os.path.dirname(__file__), "..", "tools", "fetch_tracking.py"))
+    ft = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ft)
+    res = {"resultSets": [{"headers": ["PLAYER_ID", "PLAYER_NAME", "AST", "POTENTIAL_AST", "GP"],
+                           "rowSet": [[1630200, "Tre Jones", 4.6, 9.9, 30]]}]}
+    assert ft.parse(res, ("GP", "AST", "POTENTIAL_AST")) == {"1630200": {"GP": 30, "AST": 4.6, "POTENTIAL_AST": 9.9}}
+    import datetime as _dt
+    assert ft.season_now(_dt.date(2026, 12, 27)) == "2026-27" and ft.season_now(_dt.date(2027, 3, 1)) == "2026-27"

@@ -210,7 +210,10 @@ def player_name(pid):
     try:
         from nba_api.stats.static import players
         p = players.find_player_by_id(pid)
-        return p["full_name"].split()[-1] if p else str(pid)
+        if not p:
+            return str(pid)
+        parts = p["full_name"].split()
+        return parts[-2] if len(parts) > 2 and parts[-1].rstrip(".") in ("Jr", "Sr", "II", "III", "IV") else parts[-1]
     except Exception:                                    # noqa: BLE001
         return str(pid)
 
@@ -855,6 +858,140 @@ def lineup_flags(pid, date, season, rows_for=None, data=None):
     return flags
 
 
+_TRACKING = {}
+
+
+def tracking_data(season):
+    """data/tracking/<season>.json from tools/fetch_tracking.py (run on the Mac), or {}."""
+    if season not in _TRACKING:
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tracking",
+                            f"{season}.json")
+        try:
+            _TRACKING[season] = json.load(open(path))
+        except Exception:                                # noqa: BLE001
+            _TRACKING[season] = {}
+    return _TRACKING[season]
+
+
+ANGLE_ABSENCE = 3        # missed this many of his team's games in a row = an absence
+ANGLE_RETURN_GAMES = 6   # look for a minutes limit this many games after he comes back
+ANGLE_MIN_DROP = 0.85    # minutes since the return under 85% of before = "minutes limit?"
+ANGLE_REB_MATE = 6.0     # teammates averaging this many rebounds compete for his boards
+ANGLE_REB_OPP = 8.0      # opposing rebounders worth naming
+
+
+def minutes_angle(pid, team, date, season, data=None):
+    """Minutes questions from data/starters (karma, 27 Dec: Boozer came off the bench behind Kris Murray, on a
+    minutes limit since his return; Ausar played 24 minutes): bench role in his last 5 games, and a minutes
+    limit after an absence (3+ straight team games missed, back within 6 games, minutes since under 85%)."""
+    data = data if data is not None else starters_data(season)
+    if not data or not team:
+        return []
+    me = str(pid)
+    games = sorted((g["date"][:10], g["teams"][team]) for g in data.values()
+                   if team in (g.get("teams") or {}) and g["date"][:10] < date)
+    if len(games) < 5:
+        return []
+    mins = lambda t: ((t.get("min") or {}).get(me) or 0)   # noqa: E731
+    played = [(d, t) for d, t in games if mins(t) > 0]
+    out = []
+    started = [me in (t.get("starters") or []) for _, t in played]
+    k = 0
+    while k < len(started) and not started[-1 - k]:
+        k += 1
+    before = started[-10 - k:len(started) - k]
+    if k >= 2 and before and sum(before) > len(before) / 2:
+        out.append(f"off the bench his last {k} games (started {sum(before)} of {len(before)} before)")
+    elif k >= 5:
+        out.append("bench player")
+    # last run of missed games
+    i = len(games) - 1
+    while i >= 0 and mins(games[i][1]) > 0:
+        i -= 1
+    since = games[i + 1:]
+    j = i
+    while j >= 0 and mins(games[j][1]) == 0:
+        j -= 1
+    run = i - j
+    if i >= 0 and run >= ANGLE_ABSENCE and 1 <= len(since) <= ANGLE_RETURN_GAMES:
+        before = [mins(t) for _, t in games[:j + 1] if mins(t) > 0][-10:]
+        now = [mins(t) for _, t in since]
+        if before and sum(now) / len(now) < ANGLE_MIN_DROP * sum(before) / len(before):
+            out.append(f"back {len(since)} games from a {run}-game absence: {sum(now) / len(now):.0f} min v "
+                       f"{sum(before) / len(before):.0f} before (minutes limit?)")
+    return out
+
+
+def angles(x, gl, date, avgs_of, role_a=None, rows_for=None, track=None, starters=None):
+    """karma, 27 Dec: attack every builder pick from every angle before money goes on. One list of short
+    answers under each straight and job leg:
+      minutes   - bench role lately, minutes limit after an absence (data/starters)
+      points    - shots: FGA in his current role v season and last 5
+      threes    - three attempts now v season
+      assists   - potential assists (data/tracking): does he create more than the box score shows?
+      rebounds  - rebound chances and the share he gets (data/tracking); who else rebounds on his team tonight;
+                  the opponent's big rebounders
+    Information only (not backtested): the every-angle check starts as a paper record."""
+    import prop_context as pc
+    season = pc_season(date)
+    pid, stat, team = x["pid"], x["stat"], x.get("team")
+    opp = x.get("opp")
+    out = minutes_angle(pid, team, date, season, data=starters)
+    stats = {"RA": ("REB", "AST"), "PR": ("PTS", "REB"), "PA": ("PTS", "AST"), "PRA": ("PTS", "REB", "AST")}.get(stat, (stat,))
+    rows_for = rows_for or pc.rows_for
+    try:
+        day = dt.date.fromisoformat(date)
+        rows = [r for r in rows_for(pid, [season]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day]
+    except Exception:                                    # noqa: BLE001
+        rows = []
+    avg = lambda rs, k: sum(r.get(k) or 0 for r in rs) / len(rs) if rs else 0   # noqa: E731
+    track = track if track is not None else tracking_data(season)
+    ts, tl = (track.get("season") or {}).get(str(pid)), (track.get("last10") or {}).get(str(pid))
+    if "PTS" in stats and rows and role_a is None and team:
+        try:
+            role_a, _ = role_avgs(pid, date, season, out_pids(gl, team), rows_for=rows_for)
+        except Exception:                                # noqa: BLE001
+            role_a = None
+    if "PTS" in stats and rows:
+        now = (role_a or {}).get("FGA")
+        now = now if now and abs(now - avg(rows, "FGA")) >= 0.5 else None
+        bit = f"shots {now:.1f} FGA now v {avg(rows, 'FGA'):.1f} season" if now else f"shots {avg(rows, 'FGA'):.1f} FGA season"
+        out.append(bit + f", last 5: {avg(rows[:5], 'FGA'):.1f}")
+    if "FG3M" in stats and rows:
+        out.append(f"3PA {avg(rows, 'FG3A'):.1f} season, last 5: {avg(rows[:5], 'FG3A'):.1f}")
+    if "AST" in stats:
+        if ts and ts.get("POTENTIAL_AST"):
+            conv = ts["AST"] / ts["POTENTIAL_AST"] if ts["POTENTIAL_AST"] else 0
+            bit = f"potential ast {ts['POTENTIAL_AST']:.1f} ({ts['AST']:.1f} made, {conv:.0%})"
+            if tl and tl.get("POTENTIAL_AST"):
+                bit += f", last 10: {tl['POTENTIAL_AST']:.1f} ({tl['AST']:.1f})"
+            out.append(bit)
+        elif track:
+            out.append("no tracking for him")
+        else:
+            out.append("potential ast: run tools/fetch_tracking.py on the Mac")
+    if "REB" in stats:
+        if ts and ts.get("REB_CHANCES"):
+            bit = f"reb chances {ts['REB_CHANCES']:.1f}, gets {ts.get('REB_CHANCE_PCT') or 0:.0%}"
+            if tl and tl.get("REB_CHANCES"):
+                bit += f", last 10: {tl['REB_CHANCES']:.1f}"
+            out.append(bit)
+        elif not track:
+            out.append("reb chances: run tools/fetch_tracking.py on the Mac")
+        mates, opps = [], []
+        for q in {y["pid"] for y in gl if y.get("game") == x.get("game") and not y.get("is_out")} - {pid}:
+            a = avgs_of(q) or {}
+            tm = next((y.get("team") for y in gl if y["pid"] == q), None)
+            if tm == team and a.get("REB", 0) >= ANGLE_REB_MATE:
+                mates.append((a["REB"], player_name(q)))
+            elif tm == opp and a.get("REB", 0) >= ANGLE_REB_OPP:
+                opps.append((a["REB"], player_name(q)))
+        out.append("his team's other rebounders: " + (", ".join(f"{n} {r:.1f}" for r, n in sorted(mates, reverse=True)) or "none"))
+        if opps:
+            out.append(f"{opp} rebounders: " + ", ".join(f"{n} {r:.1f}" for r, n in sorted(opps, reverse=True)))
+    return out
+
+
 def history_flags(pid, date, season, opp, rows_for=None):
     """karma's player reads as flags (26 Dec): a new shot in his game, and how he scores against this team.
     Backtest 1 Nov-22 Dec v Sportsbet overs 1.40-6.00 (claude/player-history-backtest-2026-12-26.md):
@@ -951,6 +1088,7 @@ def job_legs(date, gl, jobs, avgs_of):
                 if x.get("dtd"):
                     flags.append("day-to-day")
                 rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
+                             "team": x.get("team"), "opp": x.get("opp"), "role_a": role_a,
                              "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
                              "read": x.get("read") or 0, "edge": x.get("read_edge") or 0, "flags": flags,
                              "now": round(now_avg, 1), "job": "RA (glue)" if st == "RA" else STAT_NOTE.get(st, ""),
@@ -1014,6 +1152,7 @@ def job_rows(date, legs, night):
             if round(x["read_edge"], 2) < 0.10:
                 flags.append("thin")
             rows.append({"kind": "straight", "game": g, "player": x["player"], "pid": x["pid"], "stat": x["stat"],
+                         "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"],
                          "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
@@ -1023,6 +1162,7 @@ def job_rows(date, legs, night):
         for x in rebounder_legs(gl, gm):
             av = avgs_of(x["pid"])
             rows.append({"kind": "rebounder", "game": g, "player": x["player"], "pid": x["pid"], "stat": "REB",
+                         "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"],
                          "job": "chaser rebounds +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
@@ -1030,11 +1170,30 @@ def job_rows(date, legs, night):
         for x in playmaker_legs(gl, gm):
             av = avgs_of(x["pid"])
             rows.append({"kind": "playmaker", "game": g, "player": x["player"], "pid": x["pid"], "stat": "AST",
+                         "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"],
                          "job": "creator assists +11%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
+        for r in rows:
+            if r.get("game") != g or "angles" in r:
+                continue
+            try:
+                r["angles"] = angles(r, gl, date, avgs_of, role_a=r.get("role_a"))
+            except Exception:                            # noqa: BLE001
+                r["angles"] = []
+    for r in rows:
+        r.pop("role_a", None)
     return rows
+
+
+def _print_angles(x, gl, date, avgs_of, role_a=None):
+    try:
+        a = angles(x, gl, date, avgs_of, role_a=role_a)
+    except Exception as e:                               # noqa: BLE001
+        a = [f"angles failed: {e}"]
+    if a:
+        print("      angles: " + " | ".join(a))
 
 
 def main(argv=None):
@@ -1149,6 +1308,7 @@ def main(argv=None):
                      + (" thin" if round(x["read_edge"], 2) < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
             print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
             print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
+            _print_angles(x, gl, date, avgs_of)
         if not st:
             print("    none")
         jl = job_legs(date, gl, jobs, avgs_of)
@@ -1157,6 +1317,7 @@ def main(argv=None):
             for r in jl:
                 fl = "".join(f" <{f}>" for f in r["flags"])
                 print(f"    {r['pick']:34s} @{r['price']:<5} read {r['read']:.0%} v {1 / r['price']:.0%}  {r['why']}{fl}")
+                _print_angles(r, gl, date, avgs_of, role_a=r.get("role_a"))
         jm = game_map(date, gl, avgs_of)          # multi/SGM legs: anything that is part of his game
         mu = minutes_up(gl, mins, jobs=jm)
         if mu:
