@@ -1344,6 +1344,38 @@ def ra_multi(legs, reads, avgs_of, n=RA_MULTI_LEGS, ra=None):
     return picks, skipped
 
 
+def screen_extras(date, legs, night, avgs_of=None):
+    """The RA multi and shooter-scorer sections as plain data for the builder app and the phone feed."""
+    if avgs_of is None:
+        cache = {}
+
+        def avgs_of(pid):
+            if pid not in cache:
+                try:
+                    cache[pid] = season_avgs(pid, date, pc_season(date))
+                except Exception:                        # noqa: BLE001
+                    cache[pid] = None
+            return cache[pid]
+    out = {"ra_multi": [], "ra_skipped": [], "shooters": []}
+    try:
+        picks, skipped = ra_multi(legs, night, avgs_of)
+        out["ra_multi"] = [{"player": x["player"], "game": x["game"], "th": x["th"], "price": x["price"],
+                            "hr_season": x["hr_season"], "hr_l8": x["hr_l8"], "dtd": bool(x.get("dtd")), "backed": b}
+                           for _, x, b in picks]
+        out["ra_skipped"] = [[x["player"], mate] for x, mate in skipped]
+    except Exception:                                    # noqa: BLE001 -- one section never blocks the others
+        pass
+    try:
+        def rung(x):
+            return {"th": x["th"], "price": x["price"], "hr_season": x.get("hr_season")} if x else None
+        out["shooters"] = [{k: r[k] for k in ("player", "team", "game", "dtd", "scorer", "l5_3pa", "s_3pa", "vol")}
+                           | {"threes": rung(r["threes"]), "pts20": rung(r["pts20"])}
+                           for r in shooter_scorers(legs, date, avgs_of)[:SHOOTER_SHOW]]
+    except Exception:                                    # noqa: BLE001
+        pass
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")

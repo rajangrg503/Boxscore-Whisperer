@@ -118,7 +118,7 @@ def night_data(date, stamp, fitted):
     if FEED_MODE:
         n = FEED["nights"][date]
         return ([dict(x) for x in n["legs"]], n.get("read", {}), n.get("threes", []), n.get("jobs", []),
-                n.get("jobs_map"), n.get("game_map"), n.get("roles", []))
+                n.get("jobs_map"), n.get("game_map"), n.get("roles", []), n.get("extras") or {})
     import game_read as gr
     raw = pb.load_legs(date)
     night = gr.read_night(date, raw)
@@ -130,7 +130,7 @@ def night_data(date, stamp, fitted):
                               for q in r.get("players", [])},
                      "outs": pb.team_outs(raw).get(g, {}),
                      "sgm": sgm.get(g)} for g, r in night.items()}, gr.threes_table(night, raw), _jobs(date, raw, night), _jobs_map(date, raw), _game_map(date, raw), \
-        _roles(date, raw, night)
+        _roles(date, raw, night), _extras(date, raw, night)
 
 
 def _jobs(date, raw, night):
@@ -158,6 +158,15 @@ def _roles(date, raw, night):
         return tn.role_tonight(date, raw, night)
     except Exception:                                    # noqa: BLE001
         return []
+
+
+def _extras(date, raw, night):
+    """tools/tonight.py's RA multi and shooter-scorers (karma, 28 Dec: in the app too)."""
+    try:
+        import tonight as tn
+        return tn.screen_extras(date, raw, night)
+    except Exception:                                    # noqa: BLE001
+        return {}
 
 
 def _game_map(date, raw):
@@ -628,6 +637,22 @@ if not NO_PRICES:
                       f"{100 * bt['hit']:.0f}%, returning {100 * bt['ret']:+.0f}% per $1 (updated {bt['made']})."
                       if bt and bt.get("picks") else " (Backtest not run yet: Update everything runs it.)")
                    + " ✅ = the builder also backs his rebounds or assists.")
+        ex = night_data(date, stamp, fitted)[7] if all_legs else {}
+        rm = ex.get("ra_multi") or []
+        if rm:
+            px = 1.0
+            for r in rm:
+                px *= r["price"]
+            st.subheader(f"Tonight's RA multi: {len(rm)} leg{'s' if len(rm) != 1 else ''}, ~{px:.1f}")
+            st.caption("The top RA picks, one per game, main lines; $2, Bet Return if offered. Bigs who share the "
+                       "glass with another 8+ rebounder are left out (karma: Giannis and Bam).")
+            st.dataframe([{"Pick": f"{'✅ ' if r['backed'] else ''}{r['player']} RA over {r['th']:g}" + (" (DTD)" if r["dtd"] else ""),
+                           "Game": r["game"], "Price": f"{r['price']:.2f}", "Price implies": pct(1 / r["price"]),
+                           "This season": pct(r["hr_season"]), "Last 8": pct(r["hr_l8"])} for r in rm],
+                         hide_index=True, width="stretch")
+            if ex.get("ra_skipped"):
+                st.caption("Skipped (shares the glass): " + "; ".join(f"{a} with {b}" for a, b in ex["ra_skipped"]))
+            st.subheader("Every RA pick")
         ra = _gr.ra_screen(all_legs, game_reads(date, stamp, fitted))
         if not ra:
             st.info("No RA line beats its price tonight on both counts.")
@@ -876,6 +901,25 @@ with jobs_tab:
             hide_index=True, width="stretch")
 
 with threes_tab:
+    sh = (night_data(date, stamp, fitted)[7] if all_legs else {}).get("shooters") or []
+    if sh:
+        st.subheader("Shooter-scorers")
+        st.caption("Main threes line 2.5+, ranked by threes attempts over his last 5 v his season (VOLUME UP = +15%). "
+                   "Backtest, points line 19.5 or less: threes rung at 3.00-6.00 +6% (Dec +26%), 20+ points -6% "
+                   "(Dec +9%). 'Scorer' (points line 20+, e.g. Markkanen, Bane) wasn't in the backtest. Recent volume "
+                   "beats the defence angle.")
+
+        def _rg(r, name):
+            if not r:
+                return "--"
+            return f"{name} @{r['price']}" + (f" ({pct(r['hr_season'])} this season)" if r.get("hr_season") is not None else "")
+        st.dataframe([{"Player": ("🔥 " if r["vol"] >= 1.15 else "") + r["player"] + (" (DTD)" if r["dtd"] else ""),
+                       "Team": r["team"], "Game": r["game"],
+                       "3PA last 5 v season": f"{r['l5_3pa']:.1f} v {r['s_3pa']:.1f} ({100 * (r['vol'] - 1):+.0f}%)",
+                       "Threes rung 3.00-6.00": _rg(r["threes"], f"{r['threes']['th']:g}+" if r["threes"] else ""),
+                       "20+ points": _rg(r["pts20"], "20+"), "Type": "scorer" if r["scorer"] else "shooter"} for r in sh],
+                     hide_index=True, width="stretch")
+        st.subheader("Threes v tonight's opponent")
     threes = night_data(date, stamp, fitted)[2]
     st.caption("'Most likely' is the most threes he made in 70%+ of his games against tonight's opponent, with how "
                "often he got there v them and in his last 10, its Sportsbet price and whether our read backs it. "
