@@ -413,3 +413,43 @@ def test_fetch_tracking_parse_zones():
                                       0.1, 0.3, 0.222, 0.1, 0.5, 0.286, 1.9, 5.2, 0.359, 0, 0, 0, 0.2, 0.8, 0.261]]}}
     assert ft.parse_zones(res) == {"1630168": {"rim": [2.2, 2.9], "paint": [1.5, 2.6], "mid": [0.1, 0.2],
                                                "ab3": [1.9, 5.2], "c3": [0.2, 0.8]}}
+
+
+def _shooter_legs():
+    L = []
+    for pid, name, t3, pts in ((1, "Shooter", 2.5, 14.5), (2, "Scorer", 3.5, 24.5), (3, "Big", 0.5, 12.5)):
+        L += [{"pid": pid, "player": name, "team": "UTA", "game": "UTA@SAC", "stat": "FG3M", "kind": "over", "th": t3, "price": 1.9},
+              {"pid": pid, "player": name, "team": "UTA", "game": "UTA@SAC", "stat": "PTS", "kind": "over", "th": pts, "price": 1.9}]
+    L += [{"pid": 1, "player": "Shooter", "team": "UTA", "game": "UTA@SAC", "stat": "FG3M", "kind": "alt", "th": th, "price": p, "hr_season": h}
+          for th, p, h in ((3, 1.9, 0.5), (4, 3.3, 0.3), (5, 6.5, 0.1))]
+    L.append({"pid": 1, "player": "Shooter", "team": "UTA", "game": "UTA@SAC", "stat": "PTS", "kind": "alt", "th": 20, "price": 3.4, "hr_season": 0.28})
+    return L
+
+
+def test_shooter_scorers_rank_by_recent_volume_and_take_the_3_to_6_threes_rung():
+    rows = {1: [{"GAME_DATE": "Dec %d, 2026" % i, "MIN": 30, "FG3A": 9 if i > 20 else 6, "FG3M": 3, "PTS": 15} for i in range(10, 27)],
+            2: [{"GAME_DATE": "Dec %d, 2026" % i, "MIN": 34, "FG3A": 8, "FG3M": 3, "PTS": 25} for i in range(10, 27)]}
+    av = {1: {"FG3A": 7.0}, 2: {"FG3A": 8.0}, 3: {"FG3A": 0.5}}
+    out = tn.shooter_scorers(_shooter_legs(), "2026-12-27", lambda p: av.get(p), rows_for=lambda pid, s: rows.get(pid, []))
+    assert [r["player"] for r in out] == ["Shooter", "Scorer"]          # the big (threes line 0.5) is left out
+    s = out[0]
+    assert round(s["l5_3pa"], 1) == 9.0 and round(s["vol"], 2) == 1.29 and not s["scorer"]
+    assert s["threes"]["th"] == 4 and s["pts20"]["price"] == 3.4
+    assert out[1]["scorer"] and out[1]["threes"] is None
+
+
+def test_ra_multi_one_per_game_and_skips_shared_glass_bigs():
+    def leg(pid, name, team, game):
+        return {"pid": pid, "player": name, "team": team, "game": game, "stat": "RA", "kind": "over", "th": 15.5, "price": 1.8}
+    giannis, bam = leg(1, "Giannis", "MIA", "CHA@MIA"), leg(2, "Bam", "MIA", "CHA@MIA")
+    ausar, duren = leg(3, "Ausar", "DET", "POR@DET"), leg(4, "Duren", "DET", "POR@DET")
+    sengun, trae = leg(5, "Sengun", "HOU", "OKC@HOU"), leg(6, "Trae", "WAS", "WAS@CLE")
+    trae2 = leg(7, "Kuminga", "WAS", "WAS@CLE")
+    legs = [giannis, bam, ausar, duren, sengun, trae, trae2]
+    av = {1: {"REB": 10.0}, 2: {"REB": 9.0}, 3: {"REB": 6.5}, 4: {"REB": 10.5}, 5: {"REB": 9.5}, 6: {"REB": 3.0}, 7: {"REB": 5.0}}
+    ra = [(0.2, giannis, []), (0.18, ausar, []), (0.15, sengun, ["8+ rebounds +12%"]), (0.12, trae, []), (0.11, trae2, []),
+          (0.1, bam, [])]
+    picks, skipped = tn.ra_multi(legs, {}, lambda p: av.get(p), ra=ra)
+    assert [x["player"] for _, x, _ in picks] == ["Ausar", "Sengun", "Trae"]   # Kuminga: same game as Trae
+    assert [(x["player"], m) for x, m in skipped] == [("Giannis", "Bam"), ("Bam", "Giannis")]
+    assert tn.shared_glass(ausar, legs, lambda p: av.get(p)) is None          # a wing next to Duren stays

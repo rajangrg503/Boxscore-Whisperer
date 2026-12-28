@@ -1251,6 +1251,99 @@ def _print_angles(x, gl, date, avgs_of, role_a=None):
         print("      angles: " + " | ".join(a))
 
 
+# --- Shooter-scorers (karma, 27 Dec: "shooter scorer is the way. mccain, stirtz, markkanen, allen, bane") ---------
+# Backtest 1 Nov-21 Dec at Sportsbet prices (claude/lower-rung-multi-backtest-2026-12-27.md), players with a main
+# threes line of 2.5+ and a main points line of 19.5 or less: threes rung at 3.00-6.00 +6% (Dec +26%), 20+ points
+# -5.9% (Dec +9%), points main line -17.5%. 27 Dec lesson: Markkanen's attempts were up (talked off 5+ threes @3.80,
+# he hit 6) and McCain's volume beat the defence angle, so recent attempts lead and the season hit rate follows.
+SHOOTER_THREES_MAIN = 2.5
+SHOOTER_PTS_MAIN = 19.5
+SHOOTER_RECENT = 5           # games for "recent" attempts
+SHOOTER_VOLUME_UP = 1.15     # last-5 threes attempts 15%+ over his season = volume up
+SHOOTER_SHOW = 12
+
+
+def recent_avgs(pid, date, season, n=SHOOTER_RECENT, rows_for=None):
+    """His per-game FG3A / FG3M / PTS / MIN over his last n games before `date`; None under n games."""
+    import prop_context as pc
+    rows_for = rows_for or pc.rows_for
+    day = dt.date.fromisoformat(date)
+    games = sorted((r for r in rows_for(pid, [season]) if (r.get("MIN") or 0) > 0 and pc._date(r) < day),
+                   key=pc._date, reverse=True)[:n]
+    if len(games) < n:
+        return None
+    return {k: sum(r.get(k) or 0 for r in games) / n for k in ("FG3A", "FG3M", "PTS", "MIN")}
+
+
+def _rung(legs, pid, stat, lo=STRAIGHT_LO, hi=STRAIGHT_HI, at=None):
+    """The lowest alt rung priced lo-hi (or exactly rung `at`) for pid/stat."""
+    r = [x for x in legs if x["pid"] == pid and x["stat"] == stat and x["kind"] == "alt"
+         and ((at is not None and x["th"] == at) or (at is None and lo <= x["price"] <= hi))]
+    return min(r, key=lambda x: x["th"]) if r else None
+
+
+def shooter_scorers(legs, date, avgs_of, rows_for=None):
+    """Shooters on tonight's lines (main threes 2.5+), volume up first: [{player, team, game, scorer, l5_3pa, s_3pa,
+    vol, threes, pts20}]. scorer = main points line over 19.5 (Markkanen, Bane: karma's list, outside the backtest,
+    which covered points lines 19.5 or less). threes = lowest threes rung at 3.00-6.00; pts20 = his 20+ rung."""
+    out = []
+    for pid in {x["pid"] for x in legs if not x.get("is_out")}:
+        t_main, p_main = main_line(legs, pid, "FG3M"), main_line(legs, pid, "PTS")
+        if t_main is None or t_main < SHOOTER_THREES_MAIN:
+            continue
+        sa = avgs_of(pid)
+        try:
+            ra = recent_avgs(pid, date, pc_season(date), rows_for=rows_for)
+        except Exception:                                # noqa: BLE001
+            ra = None
+        if not sa or not ra or not sa.get("FG3A"):
+            continue
+        x0 = next(x for x in legs if x["pid"] == pid)
+        out.append({"pid": pid, "player": x0["player"], "team": x0.get("team"), "game": x0["game"],
+                    "dtd": bool(x0.get("dtd")), "scorer": p_main is not None and p_main > SHOOTER_PTS_MAIN, "l5_3pa": ra["FG3A"], "s_3pa": sa["FG3A"], "vol": ra["FG3A"] / sa["FG3A"],
+                    "threes": _rung(legs, pid, "FG3M"), "pts20": _rung(legs, pid, "PTS", at=20)})
+    return sorted(out, key=lambda r: -r["vol"])
+
+
+# --- Nightly RA multi (karma, 27 Dec: "we gotta do more ra"; 4/4 that night) ---------------------------------------
+# The RA tab's picks (beat the price this season AND over the last 8, main line, 24+ min, 1.60-2.80), one per game,
+# best gap first. karma, 28 Dec: "giannis or bam rebound is tricky. better to leave them" -- two big rebounders on
+# one team take boards off each other, so a player averaging RA_SHARED_GLASS+ rebounds with a teammate who also
+# does is skipped (Ausar with Duren stays: Ausar is a wing).
+RA_MULTI_LEGS = 4
+RA_SHARED_GLASS = 8.0
+
+
+def shared_glass(x, legs, avgs_of):
+    """The teammate he shares the glass with (both 8+ rebounds a game), or None."""
+    me = (avgs_of(x["pid"]) or {}).get("REB", 0)
+    if me < RA_SHARED_GLASS:
+        return None
+    for pid in {y["pid"] for y in legs if y.get("team") == x.get("team") and y["pid"] != x["pid"] and not y.get("is_out")}:
+        if (avgs_of(pid) or {}).get("REB", 0) >= RA_SHARED_GLASS:
+            return next(y["player"] for y in legs if y["pid"] == pid)
+    return None
+
+
+def ra_multi(legs, reads, avgs_of, n=RA_MULTI_LEGS, ra=None):
+    """(picks, skipped): up to n RA screen picks, one per game, no shared-glass bigs. picks = [(gap, leg, backed_by)];
+    skipped = [(leg, teammate)]."""
+    import game_read as gr
+    picks, skipped, games = [], [], set()
+    for gap, x, b in (ra if ra is not None else gr.ra_screen(legs, reads)):
+        if x["game"] in games:
+            continue
+        mate = shared_glass(x, legs, avgs_of)
+        if mate:
+            skipped.append((x, mate))
+            continue
+        picks.append((gap, x, b))
+        games.add(x["game"])
+        if len(picks) == n:
+            break
+    return picks, skipped
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")
@@ -1322,6 +1415,41 @@ def main(argv=None):
     print(f"\n=== Tonight {date}  (lines {taken[11:16] or '?'} AEDT, injuries {str(inj.get('made_at', '?'))[11:16]}) ===")
     print("SGM games (most backed legs): " + ", ".join(f"{g} {backed_n[g]}" for g in sorted(games, key=lambda g: -backed_n[g])[:3]))
     teams = inj.get("teams") or {}
+    started = {g for g in games if specials.get(g, ([], None))[1] and dt.datetime.fromisoformat(specials[g][1]) <= now}
+    live = [x for x in legs if x["game"] in games and x["game"] not in started]
+    try:
+        rm, rskip = ra_multi(live, night, avgs_of)
+    except Exception as e:                               # noqa: BLE001 -- a section never blocks the screen
+        rm, rskip = [], []
+        print(f"  (RA multi failed: {e})")
+    if rm:
+        price = 1.0
+        for _, x, _ in rm:
+            price *= x["price"]
+        print(f"\nRA multi ({len(rm)} leg{'s' if len(rm) != 1 else ''}, one per game, main lines; $2, Bet Return if offered; ~{price:.1f}):")
+        for gap, x, b in rm:
+            print(f"    {x['player']:24s} {x['game']:8s} RA o{x['th']:g} @{x['price']:<5} season {x['hr_season']:.0%} last 8 "
+                  f"{x['hr_l8']:.0%} v {1 / x['price']:.0%}" + (f"  ✅ {', '.join(b)}" if b else "") + (" DTD" if x.get("dtd") else ""))
+        for x, mate in rskip:
+            print(f"    skipped {x['player']} (shares the glass with {mate})")
+    try:
+        ss = shooter_scorers(live, date, avgs_of)
+    except Exception as e:                               # noqa: BLE001
+        ss = []
+        print(f"  (shooter-scorers failed: {e})")
+    if ss:
+        print("\nShooter-scorers (main threes 2.5+; volume up first, top 12. Backtest, points line 19.5 or less: threes "
+              "rung 3.00-6.00 +6%, Dec +26%; 20+ points -6%, Dec +9%. 'scorer' = points line 20+, not backtested. "
+              "Recent volume beats the defence angle):")
+        for r in ss[:SHOOTER_SHOW]:
+            up = r["vol"] >= SHOOTER_VOLUME_UP
+            t, p = r["threes"], r["pts20"]
+            ts = f"{t['th']:g}+ threes @{t['price']} (season {t['hr_season']:.0%})" if t and t.get("hr_season") is not None else (
+                f"{t['th']:g}+ threes @{t['price']}" if t else "no threes rung 3.00-6.00")
+            ps = f"20+ @{p['price']}" + (f" (season {p['hr_season']:.0%})" if p.get("hr_season") is not None else "") if p else "no 20+ line"
+            print(f"    {'VOLUME UP ' if up else '          '}{r['player']:22s} {r['team'] or '?':3s} {r['game']:8s} 3PA last 5 "
+                  f"{r['l5_3pa']:.1f} v {r['s_3pa']:.1f} ({100 * (r['vol'] - 1):+.0f}%) | {ts} | {ps}"
+                  + (" | scorer" if r["scorer"] else "") + (" DTD" if r["dtd"] else ""))
     for g in sorted(games, key=lambda g: (specials.get(g, ([], ""))[1] or "", g)):
         sp, start = specials.get(g, ([], None))
         if start and dt.datetime.fromisoformat(start) <= now:
