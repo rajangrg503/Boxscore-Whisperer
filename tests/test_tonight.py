@@ -515,3 +515,21 @@ def test_minutes_limit_turns_the_angle_into_a_skip_flag(monkeypatch):
     leg = dict(pid=1, stat="PTS", kind="over", th=12.5, price=1.8, backed="backed", read=0.76, read_edge=0.2, min_l10=30, team="CHI")
     other = dict(leg, pid=2)
     assert [x["pid"] for x in tn.sgm_legs([leg, other], date="2026-12-29")] == [2]
+
+
+def test_verdict_words_and_table_alignment(capsys):
+    tn._COLOR = False
+    assert tn.verdict(["minutes limit? back from an absence: skip"], 0.16) == "✗ SKIP minutes limit"
+    assert tn.verdict(["v BKN: blowout rule, skip"], 0.3) == "✗ SKIP blowout rule"
+    assert tn.verdict([tn.FAR_NOTE], 0.08) == "~ thin · far rung"
+    assert tn.verdict(["day-to-day", tn.NEW_ROLE_NOTE], 0.12) == "✓ DTD · ★ new role"
+    assert tn.verdict([], 0.31) == "✓ CHECK"
+    assert tn.verdict(["new role: bet early"], -0.1, job=True) == "~ price short · ★ new role"
+    tn._table("T", ["Pick", "Price"], [["A long name", "1.80"], ["B", "12.00"]], right={1})
+    out = capsys.readouterr().out.splitlines()
+    assert out[-2].endswith(" 1.80") and out[-1].endswith("12.00") and len(out[-2]) == len(out[-1])
+
+
+def test_player_name_uses_tonights_lines_for_rookies():
+    tn._LEG_NAMES[99999901] = "Caleb Wilson"
+    assert tn.player_name(99999901) == "Wilson"

@@ -208,7 +208,13 @@ def role_avgs(pid, date, season, out_pids, rows_for=None):
     return out, note
 
 
+_LEG_NAMES = {}     # pid -> name from tonight's lines (rookies aren't in nba_api's static list: "1643410" on 30 Dec)
+
+
 def player_name(pid):
+    if pid in _LEG_NAMES:
+        parts = _LEG_NAMES[pid].split()
+        return parts[-2] if len(parts) > 2 and parts[-1].rstrip(".") in ("Jr", "Sr", "II", "III", "IV") else parts[-1]
     try:
         from nba_api.stats.static import players
         p = players.find_player_by_id(pid)
@@ -1433,13 +1439,98 @@ def screen_extras(date, legs, night, avgs_of=None):
     return out
 
 
+# --- Screen layout (karma, 30 Dec: "can terminal show me all these in table form ... easier to the eyes") -----------
+_COLOR = False
+GREEN, YELLOW, RED, BOLD, DIM, CYAN = "32", "33", "31", "1", "2", "36"
+_ANSI = __import__("re").compile(r"\x1b\[[0-9;]*m")
+
+
+def _c(s, code):
+    return f"\033[{code}m{s}\033[0m" if _COLOR and s else s
+
+
+def _w(s):
+    return len(_ANSI.sub("", str(s)))
+
+
+def _table(title, headers, rows, right=(), details=None):
+    """Print an aligned table; details[i] (lines) go dimmed under row i (--angles)."""
+    widths = [max([_w(h)] + [_w(r[i]) for r in rows]) for i, h in enumerate(headers)]
+
+    def line(cells):
+        out = []
+        for i, c in enumerate(cells):
+            pad = " " * (widths[i] - _w(c))
+            out.append(pad + str(c) if i in right else str(c) + pad)
+        return "   " + "  ".join(out).rstrip()
+    print("\n  " + _c(title, BOLD))
+    print(_c(line(headers), DIM))
+    for i, r in enumerate(rows):
+        print(line(r))
+        for d in (details[i] if details else []):
+            print(_c("      " + d, DIM))
+
+
+_SHORT = (("minutes limit", "minutes limit"), ("blowout rule", "blowout rule"), ("v DEN 3.00+", "v DEN long rung"),
+          ("main threes line 3.5+", "threes line 3.5+"), ("rebound CHECK", "rebound CHECK"),
+          ("big's assists", "big's assists, no pressure D"))
+
+
+def verdict(flags, edge=None, job=False):
+    """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
+    fl = [f for f in flags if f]
+    skip = [f for f in fl if "skip" in f]
+    if skip:
+        why_ = next((short for key, short in _SHORT if key in skip[0]), skip[0].split(":")[0])
+        return _c("✗ SKIP " + why_, RED)
+    tags = []
+    if any(f in ("day-to-day", "DTD") for f in fl):
+        tags.append("DTD")
+    if not job and edge is not None and edge >= 0.25:
+        tags.append("CHECK")
+    if any("new role" in f for f in fl):
+        tags.append("★ new role")
+    if any("25%+ over" in f for f in fl):
+        tags.append("far rung")
+    if any("strength bar" in f for f in fl):
+        tags.append("paper")
+    if any("new team" in f for f in fl):
+        tags.append("new team $1-2")
+    if any(f.startswith("new (") for f in fl):
+        tags.append("new player")
+    for f in fl:
+        if f.startswith("v ") and "%" in f and "skip" not in f:
+            tags.append(f)
+    word = " · ".join(tags)
+    if edge is not None and (edge < 0 if job else round(edge, 2) < 0.10):
+        return _c(("~ price short" if job else "~ thin") + (" · " + word if word else ""), YELLOW)
+    return _c("✓ " + (word or "ok"), GREEN)
+
+
+def _season_of(r):
+    import re as _re
+    m = _re.search(r"v season ([\d.]+)", r.get("why") or "")
+    return m.group(1) if m else "?"
+
+
+def _angle_list(x, gl, date, avgs_of, role_a=None):
+    try:
+        return ["· " + a for a in angles(x, gl, date, avgs_of, role_a=role_a)]
+    except Exception as e:                               # noqa: BLE001
+        return [f"angles failed: {e}"]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("date", nargs="?", default=None, help="US date YYYY-MM-DD (default: tonight)")
     ap.add_argument("--game", default=None, help="one game, e.g. HOU@MEM")
     ap.add_argument("--record", action="store_true", help="the Jobs picks' paper record so far")
     ap.add_argument("--roles", action="store_true", help="each rotation player's likely main role tonight")
+    ap.add_argument("--angles", action="store_true", help="show each pick's why line and angles under it")
+    ap.add_argument("--plain", action="store_true", help="no colours")
     a = ap.parse_args(argv)
+    global _COLOR
+    _COLOR = not a.plain and sys.stdout.isatty() and not os.environ.get("NO_COLOR")
     if a.record:
         rec = job_record()
         if not rec:
@@ -1453,6 +1544,7 @@ def main(argv=None):
     import parlay_builder as pb
     import game_read as gr
     legs = pb.load_legs(date)
+    _LEG_NAMES.update({x["pid"]: x["player"] for x in legs if x.get("pid") and x.get("player")})
     if a.roles and legs:
         night = gr.read_night(date, legs, game=a.game)
         word = {"PTS": "points", "REB": "rebounds", "AST": "assists", "FG3M": "threes", None: "-"}
@@ -1501,7 +1593,8 @@ def main(argv=None):
     games = sorted({x["game"] for x in legs if not a.game or x["game"] == a.game})
     backed_n = {g: sum(1 for x in legs if x["game"] == g and x.get("backed") == "backed"
                        and x["kind"] in ("alt", "over")) for g in games}
-    print(f"\n=== Tonight {date}  (lines {taken[11:16] or '?'} AEDT, injuries {str(inj.get('made_at', '?'))[11:16]}) ===")
+    show = a.angles
+    print(_c(f"\n=== Tonight {date}  (lines {taken[11:16] or '?'} AEDT, injuries {str(inj.get('made_at', '?'))[11:16]}) ===", BOLD))
     print("SGM games (most backed legs): " + ", ".join(f"{g} {backed_n[g]}" for g in sorted(games, key=lambda g: -backed_n[g])[:3]))
     teams = inj.get("teams") or {}
     started = {g for g in games if specials.get(g, ([], None))[1] and dt.datetime.fromisoformat(specials[g][1]) <= now}
@@ -1515,30 +1608,30 @@ def main(argv=None):
         price = 1.0
         for _, x, _ in rm:
             price *= x["price"]
-        print(f"\nRA multi ({len(rm)} leg{'s' if len(rm) != 1 else ''}, one per game, main lines; $2, Bet Return if offered; ~{price:.1f}):")
-        for gap, x, b in rm:
-            print(f"    {x['player']:24s} {x['game']:8s} RA o{x['th']:g} @{x['price']:<5} season {x['hr_season']:.0%} last 8 "
-                  f"{x['hr_l8']:.0%} v {1 / x['price']:.0%}" + (f"  ✅ {', '.join(b)}" if b else "") + (" DTD" if x.get("dtd") else ""))
-        for x, reason in rskip:              # not "why": that name is the why() line below
-            print(f"    skipped {x['player']} ({reason})")
+        _table(f"RA MULTI  {len(rm)} leg{'s' if len(rm) != 1 else ''} · one per game · ~{price:.1f} · $2, Bet Return if offered",
+               ["Player", "Game", "Line", "Price", "Season", "Last 8", "Implied", "Builder"],
+               [[x["player"] + (_c(" DTD", YELLOW) if x.get("dtd") else ""), x["game"], f"RA o{x['th']:g}", f"{x['price']:.2f}",
+                 f"{x['hr_season']:.0%}", f"{x['hr_l8']:.0%}", f"{1 / x['price']:.0%}", _c("✓ " + ", ".join(b), GREEN) if b else "-"]
+                for gap, x, b in rm], right={3, 4, 5, 6})
+        if rskip:
+            print(_c("   skipped: " + "; ".join(f"{x['player']} ({reason})" for x, reason in rskip), DIM))
     try:
         ss = shooter_scorers(live, date, avgs_of)
     except Exception as e:                               # noqa: BLE001
         ss = []
         print(f"  (shooter-scorers failed: {e})")
     if ss:
-        print("\nShooter-scorers (main threes 2.5+; volume up first, top 12. Backtest, points line 19.5 or less: threes "
-              "rung 3.00-6.00 +6%, Dec +26%; 20+ points -6%, Dec +9%. 'scorer' = points line 20+, not backtested. "
-              "Recent volume beats the defence angle):")
+        rows = []
         for r in ss[:SHOOTER_SHOW]:
             up = r["vol"] >= SHOOTER_VOLUME_UP
             t, p = r["threes"], r["pts20"]
-            ts = f"{t['th']:g}+ threes @{t['price']} (season {t['hr_season']:.0%})" if t and t.get("hr_season") is not None else (
-                f"{t['th']:g}+ threes @{t['price']}" if t else "no threes rung 3.00-6.00")
-            ps = f"20+ @{p['price']}" + (f" (season {p['hr_season']:.0%})" if p.get("hr_season") is not None else "") if p else "no 20+ line"
-            print(f"    {'VOLUME UP ' if up else '          '}{r['player']:22s} {r['team'] or '?':3s} {r['game']:8s} 3PA last 5 "
-                  f"{r['l5_3pa']:.1f} v {r['s_3pa']:.1f} ({100 * (r['vol'] - 1):+.0f}%) | {ts} | {ps}"
-                  + (" | scorer" if r["scorer"] else "") + (" DTD" if r["dtd"] else ""))
+            ts = (f"{t['th']:g}+ @{t['price']}" + (f" ({t['hr_season']:.0%})" if t.get("hr_season") is not None else "")) if t else "-"
+            ps = (f"@{p['price']}" + (f" ({p['hr_season']:.0%})" if p.get("hr_season") is not None else "")) if p else "-"
+            rows.append([_c("▲ VOLUME UP", GREEN) if up else "", r["player"] + (_c(" DTD", YELLOW) if r["dtd"] else ""),
+                         r["team"] or "?", r["game"], f"{r['l5_3pa']:.1f} v {r['s_3pa']:.1f}", f"{100 * (r['vol'] - 1):+.0f}%",
+                         ts, ps, "scorer" if r["scorer"] else "shooter"])
+        _table("SHOOTER-SCORERS  threes rung 3.00-6.00 +6% (Dec +26%) · 20+ -6% (Dec +9%) · 'scorer' not backtested",
+               ["", "Player", "Team", "Game", "3PA L5 v season", "Vol", "Threes", "20+ points", "Type"], rows, right={5})
     for g in sorted(games, key=lambda g: (specials.get(g, ([], ""))[1] or "", g)):
         sp, start = specials.get(g, ([], None))
         if start and dt.datetime.fromisoformat(start) <= now:
@@ -1546,18 +1639,23 @@ def main(argv=None):
         gl = [x for x in legs if x["game"] == g]
         away, home = g.split("@")
         tip = dt.datetime.fromisoformat(start).astimezone(ZoneInfo("Australia/Sydney")).strftime("%H:%M") if start else "?"
-        print(f"\n--- {g}  tip {tip} AEDT  ({backed_n[g]} backed legs) ---")
+        head = f" {g} · tip {tip} AEDT · {backed_n[g]} backed legs "
+        print("\n" + _c("━━" + head + "━" * max(4, 78 - len(head)), CYAN + ";" + BOLD))
         for t, opp in ((away, home), (home, away)):
             o = ", ".join(e["name"] for e in (teams.get(t) or {}).get("out", []))
             d = ", ".join(e["name"] for e in (teams.get(t) or {}).get("dtd", []))
-            note = f"  [vs {opp}: opponents' overs {GOOD_OPP[opp]} good]" if opp in GOOD_OPP else (
-                f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
+            notes = []
+            if opp in GOOD_OPP:
+                notes.append(_c(f"v {opp}: opponents' overs {GOOD_OPP[opp]} good", GREEN))
+            if opp in BAD_OPP:
+                notes.append(_c(f"⚠ v {opp}: opponents' overs {BAD_OPP[opp]} careful", YELLOW))
             try:
                 fw, fl = team_form(t, gl, date)
             except Exception:                            # noqa: BLE001
                 fw, fl = 0, 0
-            form = f"  [SLUMPING: {fw}-{fl} last {fw + fl}: careful with their overs]" if fl >= FORM_LOSSES else ""
-            print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}{form}")
+            if fl >= FORM_LOSSES:
+                notes.append(_c(f"⚠ SLUMPING {fw}-{fl} last {fw + fl}: careful with their overs", RED))
+            print(f"  {_c(t, BOLD)} out: {o or '-'}" + (_c(f" | DTD: {d}", YELLOW) if d else "") + ("   " + "  ".join(notes) if notes else ""))
         jobs, new_role = {}, {}
         for t in (away, home):
             j_, n_ = team_jobs(gl, t, date, avgs_of)
@@ -1566,7 +1664,7 @@ def main(argv=None):
         cand = {x["pid"] for x in gl if x.get("backed") == "backed" and STRAIGHT_LO <= x["price"] <= STRAIGHT_HI}
         s_av, role_only = strength_avgs(gl, cand, date, avgs_of)
         st = straights(gl, avgs=s_av, jobs=jobs)
-        print("  Straights 3.00-6.00 (his job on his team tonight, backed, lowest rung 3.00+; $2):")
+        rows, details = [], []
         for x in st or []:
             extra = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
                                new_team=moved.get(x["pid"]) == x.get("team"))
@@ -1581,54 +1679,52 @@ def main(argv=None):
                 extra.append(ROLE_STRENGTH_NOTE)
             if minutes_limit(x["pid"], x.get("team"), date):
                 extra.append(MIN_LIMIT_FLAG)
-            flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
-                     + (" new" if av is None else "")
-                     + "".join(f" <{e}>" for e in extra)
-                     + (" thin" if round(x["read_edge"], 2) < 0.10 else "") + f"  [{STAT_NOTE.get(x['stat'], '')}]")
-            print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  edge {x['read_edge']:+.2f}{flags}")
-            print(f"      {why(x, av, mins.get(x['pid']), allows, kind)}")
-            _print_angles(x, gl, date, avgs_of)
-        if not st:
-            print("    none")
+            if x.get("dtd"):
+                extra.append("day-to-day")
+            if av is None:
+                extra.append("new (under 5 games)")
+            rows.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{1 / x['price']:.0%}", f"{x['read_edge']:+.2f}",
+                         verdict(extra, x["read_edge"]), STAT_NOTE.get(x["stat"], "")])
+            details.append([why(x, av, mins.get(x["pid"]), allows, kind)] + (_angle_list(x, gl, date, avgs_of) if show else []))
+        if rows:
+            _table("STRAIGHTS  3.00-6.00 · his job tonight · backed · $2", ["Pick", "Price", "Read", "Implied", "Edge", "Verdict", "Job"],
+                   rows, right={1, 2, 3, 4}, details=details if show else None)
+        else:
+            print(_c("\n  STRAIGHTS  none", DIM))
         jl = job_legs(date, gl, jobs, avgs_of)
         if jl:
-            print("  Job legs, whatever the price (karma, 27 Dec: price picks the rung, not the player; paper test):")
-            for r in jl:
-                fl = "".join(f" <{f}>" for f in r["flags"])
-                print(f"    {r['pick']:34s} @{r['price']:<5} read {r['read']:.0%} v {1 / r['price']:.0%}  {r['why']}{fl}")
-                _print_angles(r, gl, date, avgs_of, role_a=r.get("role_a"))
+            _table("JOB LEGS  whatever the price · paper test", ["Pick", "Price", "Read", "Implied", "Now v season", "Verdict"],
+                   [[r["pick"], f"{r['price']:.2f}", f"{r['read']:.0%}", f"{1 / r['price']:.0%}", f"{r['now']:.1f} v {_season_of(r)}",
+                     verdict([f for f in r["flags"] if not f.startswith("line under")], r["read"] - 1 / r["price"], job=True)] for r in jl],
+                   right={1, 2, 3}, details=[[r["why"]] + _angle_list(r, gl, date, avgs_of, role_a=r.get("role_a")) for r in jl] if show else None)
         jm = game_map(date, gl, avgs_of)          # multi/SGM legs: anything that is part of his game
         mu = minutes_up(gl, mins, jobs=jm)
         if mu:
-            print("  Minutes up (multi legs, $2):")
-            for x in mu:
-                m = mins[x["pid"]]
-                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%}  min {m[0]:.0f} v {m[1]:.0f}")
+            _table("MINUTES UP  multi legs · $2", ["Pick", "Price", "Read", "Minutes"],
+                   [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{mins[x['pid']][0]:.0f} v {mins[x['pid']][1]:.0f}"] for x in mu],
+                   right={1, 2})
         rl = rebounder_legs(gl, jm)
         if rl:
-            print("  Rebounder legs (multi/SGM, he chases rebounds, at the bar; +10% in the backtest):")
-            for x in rl:
-                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}")
+            _table("REBOUNDER LEGS  multi/SGM · +10% in the backtest", ["Pick", "Price", "Read", "Implied"],
+                   [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{1 / x['price']:.0%}"] for x in rl], right={1, 2, 3})
         pm = playmaker_legs(gl, jm)
         if pm:
-            print("  Creator assists (multi/SGM legs, part of his game; +11% in the backtest):")
-            for x in pm:
-                print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  avg {(avgs_of(x['pid']) or {}).get('AST', 0):.1f} AST")
+            _table("CREATOR ASSISTS  multi/SGM · +11% in the backtest", ["Pick", "Price", "Read", "Implied", "Avg AST"],
+                   [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{1 / x['price']:.0%}",
+                     f"{(avgs_of(x['pid']) or {}).get('AST', 0):.1f}"] for x in pm], right={1, 2, 3, 4})
         sg = sgm_legs(gl, jobs=jm, date=date)
         if len(sg) >= 4:
-            price = 1.0
-            for x in sg:
-                price *= x["price"]
-            print(f"  SGM legs (backed, part of his game, no star points; full-length SGMs lost ~77% in the backtest, ~{price:.0f}):")
-            print("    " + "; ".join(f"{label(x)} @{x['price']}" for x in sg))
             b5 = best_five(sg)
             p5 = 1.0
             for x in b5:
                 p5 *= x["price"]
-            print(f"  Best 4 (most likely to land; $2, one a night at most; ~{p5:.0f} before the cut):")
-            print("    " + "; ".join(f"{label(x)} @{x['price']} ({x['read']:.0%})" for x in b5))
+            _table(f"SGM BEST 4  ~{p5:.0f} before the SGM cut · $2, one a night at most", ["Pick", "Price", "Read"],
+                   [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}"] for x in b5], right={1, 2})
+            rest = [x for x in sg if x not in b5]
+            if rest:
+                print(_c("   other SGM legs: " + "; ".join(f"{label(x)} @{x['price']}" for x in rest), DIM))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
-            print(f"  DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single")
+            print(_c(f"   DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single", DIM))
     if not a.game:
         try:
             log_jobs(date, job_rows(date, legs, night))
