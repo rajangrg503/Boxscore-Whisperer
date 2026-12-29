@@ -1333,8 +1333,36 @@ def shooter_scorers(legs, date, avgs_of, rows_for=None):
         x0 = next(x for x in legs if x["pid"] == pid)
         out.append({"pid": pid, "player": x0["player"], "team": x0.get("team"), "game": x0["game"],
                     "dtd": bool(x0.get("dtd")), "scorer": p_main is not None and p_main > SHOOTER_PTS_MAIN, "l5_3pa": ra["FG3A"], "s_3pa": sa["FG3A"], "vol": ra["FG3A"] / sa["FG3A"],
-                    "threes": _rung(legs, pid, "FG3M"), "pts20": _rung(legs, pid, "PTS", at=20)})
+                    "threes": _rung(legs, pid, "FG3M"), "pts20": _rung(legs, pid, "PTS", at=20), "opp": x0.get("opp")})
+    for r in out:
+        r["bet"], r["bet_why"] = shooter_bet(r, date)
     return sorted(out, key=lambda r: -r["vol"])
+
+
+SHOOTER_MARGIN = 0.05    # karma, 30 Dec "how do I choose?": his season hit rate 5+ points over the price's
+
+
+def shooter_bet(r, date=None):
+    """(bet?, reason) for one shooter-scorer row, steps 1-4 of the checklist: volume up, season hit rate beats the
+    price by 5+ points, a shooter (points line 19.5 or less, the backtested group), no minutes limit / blowout rule /
+    day-to-day. (A star coming back to take his shots, like SGA for McCain, still needs your eye.)"""
+    t = r.get("threes")
+    if r.get("vol", 0) < SHOOTER_VOLUME_UP:
+        return False, "volume not up"
+    if not t or t.get("hr_season") is None:
+        return False, "no threes rung 3.00-6.00"
+    gap = t["hr_season"] - 1 / t["price"]
+    if gap < SHOOTER_MARGIN:
+        return False, f"hits {t['hr_season']:.0%} v {1 / t['price']:.0%} implied"
+    if r.get("scorer"):
+        return False, "scorer (not backtested)"
+    if r.get("opp") in BLOWOUT_OPP:
+        return False, f"v {r['opp']}: blowout rule"
+    if r.get("dtd"):
+        return False, "day-to-day: wait"
+    if date and r.get("pid") and minutes_limit(r["pid"], r.get("team"), date):
+        return False, "minutes limit"
+    return True, f"{t['th']:g}+ threes: {t['hr_season']:.0%} v {1 / t['price']:.0%}"
 
 
 # --- Nightly RA multi (karma, 27 Dec: "we gotta do more ra"; 4/4 that night) ---------------------------------------
@@ -1431,7 +1459,7 @@ def screen_extras(date, legs, night, avgs_of=None):
     try:
         def rung(x):
             return {"th": x["th"], "price": x["price"], "hr_season": x.get("hr_season")} if x else None
-        out["shooters"] = [{k: r[k] for k in ("player", "team", "game", "dtd", "scorer", "l5_3pa", "s_3pa", "vol")}
+        out["shooters"] = [{k: r.get(k) for k in ("player", "team", "game", "dtd", "scorer", "l5_3pa", "s_3pa", "vol", "bet", "bet_why")}
                            | {"threes": rung(r["threes"]), "pts20": rung(r["pts20"])}
                            for r in shooter_scorers(legs, date, avgs_of)[:SHOOTER_SHOW]]
     except Exception:                                    # noqa: BLE001
@@ -1629,9 +1657,10 @@ def main(argv=None):
             ps = (f"@{p['price']}" + (f" ({p['hr_season']:.0%})" if p.get("hr_season") is not None else "")) if p else "-"
             rows.append([_c("▲ VOLUME UP", GREEN) if up else "", r["player"] + (_c(" DTD", YELLOW) if r["dtd"] else ""),
                          r["team"] or "?", r["game"], f"{r['l5_3pa']:.1f} v {r['s_3pa']:.1f}", f"{100 * (r['vol'] - 1):+.0f}%",
-                         ts, ps, "scorer" if r["scorer"] else "shooter"])
+                         ts, ps, "scorer" if r["scorer"] else "shooter",
+                         _c("✓ BET " + r["bet_why"], GREEN) if r.get("bet") else _c("✗ " + r.get("bet_why", ""), DIM)])
         _table("SHOOTER-SCORERS  threes rung 3.00-6.00 +6% (Dec +26%) · 20+ -6% (Dec +9%) · 'scorer' not backtested",
-               ["", "Player", "Team", "Game", "3PA L5 v season", "Vol", "Threes", "20+ points", "Type"], rows, right={5})
+               ["", "Player", "Team", "Game", "3PA L5 v season", "Vol", "Threes", "20+ points", "Type", "Bet?"], rows, right={5})
     for g in sorted(games, key=lambda g: (specials.get(g, ([], ""))[1] or "", g)):
         sp, start = specials.get(g, ([], None))
         if start and dt.datetime.fromisoformat(start) <= now:

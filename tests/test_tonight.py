@@ -436,6 +436,17 @@ def test_shooter_scorers_rank_by_recent_volume_and_take_the_3_to_6_threes_rung()
     assert round(s["l5_3pa"], 1) == 9.0 and round(s["vol"], 2) == 1.29 and not s["scorer"]
     assert s["threes"]["th"] == 4 and s["pts20"]["price"] == 3.4
     assert out[1]["scorer"] and out[1]["threes"] is None
+    assert out[0]["bet"] is False and out[0]["bet_why"] == "hits 30% v 30% implied"
+
+
+def test_shooter_bet_checklist():
+    base = {"vol": 1.4, "threes": {"th": 4, "price": 3.0, "hr_season": 0.47}, "scorer": False, "opp": "POR", "dtd": False}
+    assert tn.shooter_bet(base) == (True, "4+ threes: 47% v 33%")
+    assert tn.shooter_bet(dict(base, vol=1.05)) == (False, "volume not up")
+    assert tn.shooter_bet(dict(base, threes={"th": 4, "price": 4.2, "hr_season": 0.12})) == (False, "hits 12% v 24% implied")
+    assert tn.shooter_bet(dict(base, scorer=True))[1] == "scorer (not backtested)"
+    assert tn.shooter_bet(dict(base, opp="BKN")) == (False, "v BKN: blowout rule")
+    assert tn.shooter_bet(dict(base, dtd=True)) == (False, "day-to-day: wait")
 
 
 def test_ra_multi_one_per_game_and_skips_shared_glass_bigs():

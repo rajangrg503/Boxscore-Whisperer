@@ -907,7 +907,9 @@ with threes_tab:
         st.caption("Main threes line 2.5+, ranked by threes attempts over his last 5 v his season (VOLUME UP = +15%). "
                    "Backtest, points line 19.5 or less: threes rung at 3.00-6.00 +6% (Dec +26%), 20+ points -6% "
                    "(Dec +9%). 'Scorer' (points line 20+, e.g. Markkanen, Bane) wasn't in the backtest. Recent volume "
-                   "beats the defence angle.")
+                   "beats the defence angle. 'Bet?' runs the checklist: volume up, this-season hit rate 5+ points over the "
+                   "price's, a shooter not a scorer, no blowout rule / minutes limit / day-to-day. Still check whether a "
+                   "star is back to take his shots.")
 
         def _rg(r, name):
             if not r:
@@ -917,7 +919,8 @@ with threes_tab:
                        "Team": r["team"], "Game": r["game"],
                        "3PA last 5 v season": f"{r['l5_3pa']:.1f} v {r['s_3pa']:.1f} ({100 * (r['vol'] - 1):+.0f}%)",
                        "Threes rung 3.00-6.00": _rg(r["threes"], f"{r['threes']['th']:g}+" if r["threes"] else ""),
-                       "20+ points": _rg(r["pts20"], "20+"), "Type": "scorer" if r["scorer"] else "shooter"} for r in sh],
+                       "20+ points": _rg(r["pts20"], "20+"), "Type": "scorer" if r["scorer"] else "shooter",
+                       "Bet?": ("✅ " if r.get("bet") else "✗ ") + (r.get("bet_why") or "")} for r in sh],
                      hide_index=True, width="stretch")
         st.subheader("Threes v tonight's opponent")
     threes = night_data(date, stamp, fitted)[2]
