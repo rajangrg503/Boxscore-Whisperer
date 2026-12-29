@@ -506,3 +506,12 @@ def test_main_does_not_shadow_the_module_helpers():
     # 29 Dec: a loop variable named "why" made the screen crash at the first straight (UnboundLocalError)
     helpers = {n for n, v in vars(tn).items() if callable(v)}
     assert not helpers & set(tn.main.__code__.co_varnames)
+
+
+def test_minutes_limit_turns_the_angle_into_a_skip_flag(monkeypatch):
+    monkeypatch.setattr(tn, "minutes_angle", lambda pid, team, date, season, data=None:
+                        ["back 1 games from a 20-game absence: 22 min v 31 before (minutes limit?)"] if pid == 1 else [])
+    assert tn.minutes_limit(1, "CHI", "2026-12-29") and not tn.minutes_limit(2, "CHI", "2026-12-29")
+    leg = dict(pid=1, stat="PTS", kind="over", th=12.5, price=1.8, backed="backed", read=0.76, read_edge=0.2, min_l10=30, team="CHI")
+    other = dict(leg, pid=2)
+    assert [x["pid"] for x in tn.sgm_legs([leg, other], date="2026-12-29")] == [2]

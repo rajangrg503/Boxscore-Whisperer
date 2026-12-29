@@ -441,7 +441,7 @@ def in_job(pid, stat, jobs):
     return j is None or stat in j
 
 
-def sgm_legs(legs, top=8, jobs=None):
+def sgm_legs(legs, top=8, jobs=None, date=None):
     """One backed leg per player, priced like a main line or the rung below, healthy players only.
     No stars' points legs (main points line 22.5+): backtest 1 Nov-21 Dec, -18%; the rung below didn't fix it."""
     star = {x["pid"] for x in legs if x["stat"] == "PTS" and x["kind"] == "over" and x["th"] >= STAR_PTS_LINE}
@@ -454,6 +454,8 @@ def sgm_legs(legs, top=8, jobs=None):
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
                 or x.get("is_out") or x.get("dtd") or not (SGM_LO <= x["price"] <= SGM_HI)
                 or (x.get("read") or 0) < SGM_MIN_READ or (x.get("min_l10") or 99) < SGM_MIN_MINUTES):
+            continue
+        if date and minutes_limit(x["pid"], x.get("team"), date):
             continue
         if x["pid"] not in best or x["read_edge"] > best[x["pid"]]["read_edge"]:
             best[x["pid"]] = x
@@ -930,6 +932,18 @@ def minutes_angle(pid, team, date, season, data=None):
     return out
 
 
+MIN_LIMIT_FLAG = "minutes limit? back from an absence: skip"
+
+
+def minutes_limit(pid, team, date, data=None):
+    """True when minutes_angle sees a minutes limit after an absence (Boozer 27 Dec, Caleb Wilson 29 Dec: the
+    read assumed his usual minutes). Shown as a skip flag next to the pick, not only in the angles line."""
+    try:
+        return any("minutes limit" in a for a in minutes_angle(pid, team, date, pc_season(date), data=data))
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 ANGLE_ZONE_SHARE = 0.25   # a zone that's 25%+ of his shots is one of "his" zones
 ANGLE_INSIDE = 0.35       # rim + paint 35%+ of his shots: name the opponent's rim protectors
 ANGLE_RIM_CONTESTS = 4.0  # a rim protector contests this many shots within 6 ft a game
@@ -1150,6 +1164,8 @@ def job_legs(date, gl, jobs, avgs_of):
                     continue                             # he doesn't do more than this line in his current role
                 if x.get("dtd"):
                     flags.append("day-to-day")
+                if minutes_limit(pid, x.get("team"), date):
+                    flags.append(MIN_LIMIT_FLAG)
                 rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
                              "team": x.get("team"), "opp": x.get("opp"), "role_a": role_a,
                              "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
@@ -1561,6 +1577,8 @@ def main(argv=None):
                 extra.append(NEW_ROLE_NOTE)
             if (x["pid"], x["stat"]) in role_only:
                 extra.append(ROLE_STRENGTH_NOTE)
+            if minutes_limit(x["pid"], x.get("team"), date):
+                extra.append(MIN_LIMIT_FLAG)
             flags = ((" DTD" if x.get("dtd") else "") + (" CHECK" if x["read_edge"] >= 0.25 else "")
                      + (" new" if av is None else "")
                      + "".join(f" <{e}>" for e in extra)
@@ -1594,7 +1612,7 @@ def main(argv=None):
             print("  Creator assists (multi/SGM legs, part of his game; +11% in the backtest):")
             for x in pm:
                 print(f"    {label(x):34s} @{x['price']:<5} read {x['read']:.0%} v {1 / x['price']:.0%}  avg {(avgs_of(x['pid']) or {}).get('AST', 0):.1f} AST")
-        sg = sgm_legs(gl, jobs=jm)
+        sg = sgm_legs(gl, jobs=jm, date=date)
         if len(sg) >= 4:
             price = 1.0
             for x in sg:
