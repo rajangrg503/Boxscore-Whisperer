@@ -500,3 +500,9 @@ def test_team_form_counts_the_last_ten_from_game_logs():
             for d in range(10, 28)]
     legs = [{"pid": 1, "team": "NOP"}, {"pid": 2, "team": "NOP"}]
     assert tn.team_form("NOP", legs, "2026-12-28", rows_for=lambda pid, s: rows) == (0, 10)
+
+
+def test_main_does_not_shadow_the_module_helpers():
+    # 29 Dec: a loop variable named "why" made the screen crash at the first straight (UnboundLocalError)
+    helpers = {n for n, v in vars(tn).items() if callable(v)}
+    assert not helpers & set(tn.main.__code__.co_varnames)

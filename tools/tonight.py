@@ -1501,8 +1501,8 @@ def main(argv=None):
         for gap, x, b in rm:
             print(f"    {x['player']:24s} {x['game']:8s} RA o{x['th']:g} @{x['price']:<5} season {x['hr_season']:.0%} last 8 "
                   f"{x['hr_l8']:.0%} v {1 / x['price']:.0%}" + (f"  ✅ {', '.join(b)}" if b else "") + (" DTD" if x.get("dtd") else ""))
-        for x, why in rskip:
-            print(f"    skipped {x['player']} ({why})")
+        for x, reason in rskip:              # not "why": that name is the why() line below
+            print(f"    skipped {x['player']} ({reason})")
     try:
         ss = shooter_scorers(live, date, avgs_of)
     except Exception as e:                               # noqa: BLE001
