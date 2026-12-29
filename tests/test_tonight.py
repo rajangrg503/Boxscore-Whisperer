@@ -451,19 +451,52 @@ def test_ra_multi_one_per_game_and_skips_shared_glass_bigs():
           (0.1, bam, [])]
     picks, skipped = tn.ra_multi(legs, {}, lambda p: av.get(p), ra=ra)
     assert [x["player"] for _, x, _ in picks] == ["Ausar", "Sengun", "Trae"]   # Kuminga: same game as Trae
-    assert [(x["player"], m) for x, m in skipped] == [("Giannis", "Bam"), ("Bam", "Giannis")]
+    assert [(x["player"], m) for x, m in skipped] == [("Giannis", "shares the glass with Bam"), ("Bam", "shares the glass with Giannis")]
     assert tn.shared_glass(ausar, legs, lambda p: av.get(p)) is None          # a wing next to Duren stays
 
 
 def test_screen_extras_are_plain_data_for_the_app(monkeypatch):
     leg = {"pid": 1, "player": "Sengun", "game": "OKC@HOU", "th": 15.5, "price": 1.96, "hr_season": 0.7, "hr_l8": 0.75}
     big = {"pid": 2, "player": "Giannis"}
-    monkeypatch.setattr(tn, "ra_multi", lambda legs, night, av: ([(0.2, leg, ["8+ rebounds +12%"])], [(big, "Bam")]))
+    monkeypatch.setattr(tn, "ra_multi", lambda legs, night, av, jobs=None: ([(0.2, leg, ["8+ rebounds +12%"])], [(big, "shares the glass with Bam")]))
     monkeypatch.setattr(tn, "shooter_scorers", lambda legs, date, av: [
         {"player": "Allen", "team": "CHA", "game": "CHA@MIA", "dtd": False, "scorer": False, "l5_3pa": 6.0, "s_3pa": 6.7,
          "vol": 0.9, "threes": {"th": 4, "price": 3.25, "hr_season": 0.36, "kind": "alt"}, "pts20": None}])
     ex = tn.screen_extras("2026-12-27", [], {}, avgs_of=lambda p: None)
     assert ex["ra_multi"] == [{"player": "Sengun", "game": "OKC@HOU", "th": 15.5, "price": 1.96, "hr_season": 0.7,
                                "hr_l8": 0.75, "dtd": False, "backed": ["8+ rebounds +12%"]}]
-    assert ex["ra_skipped"] == [["Giannis", "Bam"]]
+    assert ex["ra_skipped"] == [["Giannis", "shares the glass with Bam"]]
     assert ex["shooters"][0]["threes"] == {"th": 4, "price": 3.25, "hr_season": 0.36} and ex["shooters"][0]["pts20"] is None
+
+
+def test_scorer_wing_loses_the_rebounding_job_but_bigs_and_rebounding_wings_keep_it():
+    barrett = {"PTS": 22, "REB": 6.2, "AST": 4, "FG3M": 1.4, "FG3A": 4.5, "MIN": 35}
+    poeltl = {"PTS": 13, "REB": 7.5, "AST": 3, "FG3M": 0, "FG3A": 0.1, "MIN": 29}
+    quickley = {"PTS": 20, "REB": 4, "AST": 6, "FG3M": 2.8, "FG3A": 7.5, "MIN": 32}
+    shead = {"PTS": 9, "REB": 3, "AST": 7, "FG3M": 1, "FG3A": 3, "MIN": 25}
+    jobs = tn.team_roles({1: barrett, 2: poeltl, 3: quickley, 4: shead})
+    assert jobs[1] == {"PTS"} and "REB" in jobs[2]
+
+
+def test_sgm_and_rebounder_legs_leave_out_bench_players():
+    leg = dict(pid=1, stat="REB", kind="over", th=5.5, price=1.87, backed="backed", read=0.68, read_edge=0.15, min_l10=18)
+    starter = dict(leg, pid=2, min_l10=31)
+    assert [x["pid"] for x in tn.sgm_legs([leg, starter])] == [2]
+    assert [x["pid"] for x in tn.rebounder_legs([leg, starter], {1: ["REB"], 2: ["REB"]})] == [2]
+
+
+def test_ra_multi_needs_rebounds_or_assists_as_his_job():
+    def leg(pid, name, game):
+        return {"pid": pid, "player": name, "team": "X", "game": game, "stat": "RA", "kind": "over", "th": 8.5, "price": 2.0}
+    mpj, gobert = leg(1, "MPJ", "NOP@TOR"), leg(2, "Gobert", "MIN@DEN")
+    picks, skipped = tn.ra_multi([mpj, gobert], {}, lambda p: {"REB": 5}, ra=[(0.2, mpj, []), (0.1, gobert, [])],
+                                 jobs={1: ["FG3M", "PTS"], 2: ["REB"]})
+    assert [x["player"] for _, x, _ in picks] == ["Gobert"]
+    assert skipped == [(mpj, "not his job: FG3M/PTS")]
+
+
+def test_team_form_counts_the_last_ten_from_game_logs():
+    rows = [{"GAME_DATE": "Dec %d, 2026" % d, "MATCHUP": "NOP @ X", "WL": "L" if d > 15 else "W", "Game_ID": str(d)}
+            for d in range(10, 28)]
+    legs = [{"pid": 1, "team": "NOP"}, {"pid": 2, "team": "NOP"}]
+    assert tn.team_form("NOP", legs, "2026-12-28", rows_for=lambda pid, s: rows) == (0, 10)

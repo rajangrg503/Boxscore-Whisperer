@@ -645,13 +645,13 @@ if not NO_PRICES:
                 px *= r["price"]
             st.subheader(f"Tonight's RA multi: {len(rm)} leg{'s' if len(rm) != 1 else ''}, ~{px:.1f}")
             st.caption("The top RA picks, one per game, main lines; $2, Bet Return if offered. Bigs who share the "
-                       "glass with another 8+ rebounder are left out (karma: Giannis and Bam).")
+                       "glass with another 8+ rebounder, and players whose job isn't rebounds or assists, are left out.")
             st.dataframe([{"Pick": f"{'✅ ' if r['backed'] else ''}{r['player']} RA over {r['th']:g}" + (" (DTD)" if r["dtd"] else ""),
                            "Game": r["game"], "Price": f"{r['price']:.2f}", "Price implies": pct(1 / r["price"]),
                            "This season": pct(r["hr_season"]), "Last 8": pct(r["hr_l8"])} for r in rm],
                          hide_index=True, width="stretch")
             if ex.get("ra_skipped"):
-                st.caption("Skipped (shares the glass): " + "; ".join(f"{a} with {b}" for a, b in ex["ra_skipped"]))
+                st.caption("Skipped: " + "; ".join(f"{a} ({b})" for a, b in ex["ra_skipped"]))
             st.subheader("Every RA pick")
         ra = _gr.ra_screen(all_legs, game_reads(date, stamp, fitted))
         if not ra:

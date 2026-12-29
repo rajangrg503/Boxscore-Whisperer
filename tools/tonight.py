@@ -28,6 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 STRAIGHT_LO, STRAIGHT_HI = 3.0, 6.0
 SGM_LO, SGM_HI, SGM_MIN_READ = 1.25, 2.3, 0.60
+SGM_MIN_MINUTES = 24   # 29 Dec: Missi (18 min, backup big) played 6 min and sank the SGM; the rule was already
+                       # "no bench players with uncertain minutes in an SGM", now enforced on min_l10
 SINGLE_STATS = ("PTS", "REB", "AST", "FG3M")
 # Opponents' overs since 1 Nov 2026 (league average -9.6%); see claude/results-2026-12-18.md
 GOOD_OPP = {"WAS": "+1.6%", "DET": "-1.5%", "LAC": "-3.3%", "LAL": "-3.8%", "DEN": "-5.0%"}
@@ -339,6 +341,11 @@ def team_jobs(legs, team, date, avgs_of):
     return jobs, new_role
 
 
+SCORER_BIG_REB = 7.0   # 29 Dec: Barrett (6 a game; Barnes and Leonard out) scored 27 with 4 reb v a backed 8+.
+# Scorer-rebounders' rebounds were +1% (83) against points +38% (79): for a scorer who isn't a big, rebounds aren't
+# his job. Bigs and rebounding wings who score (Sengun, KAT, Amen; 7+ reb) keep both. Not backtested on its own: paper record.
+
+
 def team_roles(avgs_by_pid):
     """Each active player's job(s) on his team tonight (karma, 24 Dec: shooter shoots, rebounder rebounds,
     scorer scores): the stat he ranks highest in among tonight's active teammates. A top-3 scorer's job is
@@ -362,8 +369,8 @@ def team_roles(avgs_by_pid):
         job = set()
         if r["PTS"] <= 2:
             job.add("PTS")
-        if r["REB"] <= 1 and a["REB"] >= 6:
-            job.add("REB")
+        if r["REB"] <= 1 and a["REB"] >= 6 and not (r["PTS"] <= 2 and a["REB"] < SCORER_BIG_REB):
+            job.add("REB")      # a top-3 scorer keeps rebounds only at 7+ a game: Barrett, 28 Dec
         if (r["FG3M"] <= 1 and a["FG3A"] >= 5 and three_share(a) >= THREE_SHARE
                 and not (a.get("AST", 0) >= PLAYMAKER_AST and a["PTS"] < 20)):
             job.add("FG3M")
@@ -446,7 +453,7 @@ def sgm_legs(legs, top=8, jobs=None):
             continue
         if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in SINGLE_STATS
                 or x.get("is_out") or x.get("dtd") or not (SGM_LO <= x["price"] <= SGM_HI)
-                or (x.get("read") or 0) < SGM_MIN_READ):
+                or (x.get("read") or 0) < SGM_MIN_READ or (x.get("min_l10") or 99) < SGM_MIN_MINUTES):
             continue
         if x["pid"] not in best or x["read_edge"] > best[x["pid"]]["read_edge"]:
             best[x["pid"]] = x
@@ -467,7 +474,8 @@ def rebounder_legs(legs, jobs, top=4):
     best = {}
     for x in legs:
         if (x["stat"] != "REB" or x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x.get("is_out")
-                or not (1.5 <= x["price"] <= 3.0) or x["read_edge"] < 0.10 or "REB" not in (jobs.get(x["pid"]) or ())):
+                or not (1.5 <= x["price"] <= 3.0) or x["read_edge"] < 0.10 or "REB" not in (jobs.get(x["pid"]) or ())
+                or (x.get("min_l10") or 99) < SGM_MIN_MINUTES):
             continue
         if x["pid"] not in best or abs(x["price"] - 2.0) < abs(best[x["pid"]]["price"] - 2.0):
             best[x["pid"]] = x
@@ -1325,23 +1333,50 @@ def shared_glass(x, legs, avgs_of):
     return None
 
 
-def ra_multi(legs, reads, avgs_of, n=RA_MULTI_LEGS, ra=None):
-    """(picks, skipped): up to n RA screen picks, one per game, no shared-glass bigs. picks = [(gap, leg, backed_by)];
-    skipped = [(leg, teammate)]."""
+def ra_multi(legs, reads, avgs_of, n=RA_MULTI_LEGS, ra=None, jobs=None):
+    """(picks, skipped): up to n RA screen picks, one per game, no shared-glass bigs, and only players whose job
+    includes rebounds or assists (29 Dec: MPJ, a scorer-shooter, had 0 rebounds; Gobert 26 RA). picks =
+    [(gap, leg, backed_by)]; skipped = [(leg, reason)]. jobs = jobs_map; None skips the job check."""
     import game_read as gr
     picks, skipped, games = [], [], set()
     for gap, x, b in (ra if ra is not None else gr.ra_screen(legs, reads)):
         if x["game"] in games:
             continue
+        if jobs is not None:
+            j = jobs.get(x["pid"], jobs.get(str(x["pid"])))
+            if j is not None and not ({"REB", "AST"} & set(j)):
+                skipped.append((x, "not his job: " + ("/".join(j) or "no job")))
+                continue
         mate = shared_glass(x, legs, avgs_of)
         if mate:
-            skipped.append((x, mate))
+            skipped.append((x, f"shares the glass with {mate}"))
             continue
         picks.append((gap, x, b))
         games.add(x["game"])
         if len(picks) == n:
             break
     return picks, skipped
+
+
+FORM_GAMES, FORM_LOSSES = 10, 8   # 29 Dec: NOP had lost 11 of 12; all three NOP legs failed
+
+
+def team_form(team, legs, date, rows_for=None):
+    """(wins, losses) over the team's last FORM_GAMES games before `date`, from its players' game logs."""
+    import prop_context as pc
+    rows_for = rows_for or pc.rows_for
+    day = dt.date.fromisoformat(date)
+    games = {}
+    for pid in {x["pid"] for x in legs if x.get("team") == team}:
+        try:
+            rows = rows_for(pid, [pc_season(date)])
+        except Exception:                                # noqa: BLE001
+            continue
+        for r in rows:
+            if pc._date(r) < day and (r.get("MATCHUP") or "").startswith(team) and r.get("WL") in ("W", "L"):
+                games[r.get("Game_ID") or r.get("GAME_DATE")] = (pc._date(r), r["WL"])
+    last = sorted(games.values(), reverse=True)[:FORM_GAMES]
+    return sum(w == "W" for _, w in last), sum(w == "L" for _, w in last)
 
 
 def screen_extras(date, legs, night, avgs_of=None):
@@ -1358,11 +1393,15 @@ def screen_extras(date, legs, night, avgs_of=None):
             return cache[pid]
     out = {"ra_multi": [], "ra_skipped": [], "shooters": []}
     try:
-        picks, skipped = ra_multi(legs, night, avgs_of)
+        try:
+            jm = jobs_map(date, legs)
+        except Exception:                                # noqa: BLE001
+            jm = None
+        picks, skipped = ra_multi(legs, night, avgs_of, jobs=jm)
         out["ra_multi"] = [{"player": x["player"], "game": x["game"], "th": x["th"], "price": x["price"],
                             "hr_season": x["hr_season"], "hr_l8": x["hr_l8"], "dtd": bool(x.get("dtd")), "backed": b}
                            for _, x, b in picks]
-        out["ra_skipped"] = [[x["player"], mate] for x, mate in skipped]
+        out["ra_skipped"] = [[x["player"], why] for x, why in skipped]
     except Exception:                                    # noqa: BLE001 -- one section never blocks the others
         pass
     try:
@@ -1450,7 +1489,7 @@ def main(argv=None):
     started = {g for g in games if specials.get(g, ([], None))[1] and dt.datetime.fromisoformat(specials[g][1]) <= now}
     live = [x for x in legs if x["game"] in games and x["game"] not in started]
     try:
-        rm, rskip = ra_multi(live, night, avgs_of)
+        rm, rskip = ra_multi(live, night, avgs_of, jobs=jobs_map(date, live))
     except Exception as e:                               # noqa: BLE001 -- a section never blocks the screen
         rm, rskip = [], []
         print(f"  (RA multi failed: {e})")
@@ -1462,8 +1501,8 @@ def main(argv=None):
         for gap, x, b in rm:
             print(f"    {x['player']:24s} {x['game']:8s} RA o{x['th']:g} @{x['price']:<5} season {x['hr_season']:.0%} last 8 "
                   f"{x['hr_l8']:.0%} v {1 / x['price']:.0%}" + (f"  ✅ {', '.join(b)}" if b else "") + (" DTD" if x.get("dtd") else ""))
-        for x, mate in rskip:
-            print(f"    skipped {x['player']} (shares the glass with {mate})")
+        for x, why in rskip:
+            print(f"    skipped {x['player']} ({why})")
     try:
         ss = shooter_scorers(live, date, avgs_of)
     except Exception as e:                               # noqa: BLE001
@@ -1495,7 +1534,12 @@ def main(argv=None):
             d = ", ".join(e["name"] for e in (teams.get(t) or {}).get("dtd", []))
             note = f"  [vs {opp}: opponents' overs {GOOD_OPP[opp]} good]" if opp in GOOD_OPP else (
                 f"  [vs {opp}: opponents' overs {BAD_OPP[opp]} careful]" if opp in BAD_OPP else "")
-            print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}")
+            try:
+                fw, fl = team_form(t, gl, date)
+            except Exception:                            # noqa: BLE001
+                fw, fl = 0, 0
+            form = f"  [SLUMPING: {fw}-{fl} last {fw + fl}: careful with their overs]" if fl >= FORM_LOSSES else ""
+            print(f"  {t} out: {o or '-'} | DTD: {d or '-'}{note}{form}")
         jobs, new_role = {}, {}
         for t in (away, home):
             j_, n_ = team_jobs(gl, t, date, avgs_of)
