@@ -1226,6 +1226,8 @@ def job_rows(date, legs, night):
                 flags.append(NEW_ROLE_NOTE)
             if x.get("dtd"):
                 flags.append("day-to-day")
+            if minutes_limit(x["pid"], x.get("team"), date):
+                flags.append(MIN_LIMIT_FLAG)
             if x["read_edge"] >= 0.25:
                 flags.append("CHECK")
             if round(x["read_edge"], 2) < 0.10:
