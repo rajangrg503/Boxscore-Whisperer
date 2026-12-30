@@ -1,4 +1,5 @@
 """tools/tonight.py: the terminal screen's leg pickers."""
+import datetime as dt
 import os
 import sys
 
@@ -553,3 +554,25 @@ def test_calibrated_chance_is_mostly_the_market(monkeypatch):
     c = tn.calibrated({"price": 3.0, "stat": "PTS", "read": 0.60})
     assert abs(c - (0.1 * 0.60 + 0.9 * fair)) < 1e-9 and c < 0.36
     assert tn.calibrated({"price": 3.0, "stat": "PTS"}) == fair
+
+
+def test_share_flag_skips_a_rung_far_above_his_share(monkeypatch):
+    monkeypatch.setattr(tn, "share_expected", lambda pid, stat, team, opp, date: (5.0, 0.12, 42.0))
+    x = {"pid": 1, "stat": "REB", "team": "CHI", "opp": "ATL", "th": 7.5}
+    assert tn.share_flag(x, "2026-12-29").startswith("needs 1.60x his share")
+    assert "SKIP" in tn.verdict([tn.share_flag(x, "2026-12-29")], 0.15)
+    assert tn.share_flag(dict(x, th=5.5), "2026-12-29") is None             # 6 / 5.0 = 1.2x: fine
+    assert tn.share_flag(dict(x, stat="PTS", th=7.5), "2026-12-29") is None  # points allow up to 1.6x
+    assert tn.share_flag(dict(x, stat="FG3M"), "2026-12-29") is None
+
+
+def test_share_expected_from_game_logs(monkeypatch):
+    d = dt.date
+    players = {7: [(d(2026, 12, i), f"g{i}", "CHI", {"REB": 8.0, "AST": 0, "PTS": 0}) for i in range(1, 7)]}
+    totals = {(f"g{i}", "CHI"): {"REB": 40.0, "AST": 0, "PTS": 0} for i in range(1, 7)}
+    games = {"CHI": [(d(2026, 12, i), {"REB": 40.0}, {"REB": 44.0}) for i in range(1, 7)],
+             "ATL": [(d(2026, 12, i), {"REB": 42.0}, {"REB": 48.0}) for i in range(1, 7)]}
+    monkeypatch.setattr(tn, "_share_data", lambda season: (players, totals, games))
+    exp, share, team_exp = tn.share_expected(7, "REB", "CHI", "ATL", "2026-12-29")
+    assert abs(share - 0.2) < 1e-9 and abs(team_exp - 44.0) < 1e-9 and abs(exp - 8.8) < 1e-9
+    assert tn.share_expected(7, "FG3M", "CHI", "ATL", "2026-12-29") is None

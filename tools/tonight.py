@@ -1172,6 +1172,9 @@ def job_legs(date, gl, jobs, avgs_of):
                     flags.append("day-to-day")
                 if minutes_limit(pid, x.get("team"), date):
                     flags.append(MIN_LIMIT_FLAG)
+                sf = share_flag(x, date)
+                if sf:
+                    flags.append(sf)
                 rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
                              "team": x.get("team"), "opp": x.get("opp"), "role_a": role_a,
                              "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
@@ -1235,6 +1238,9 @@ def job_rows(date, legs, night):
                 flags.append("day-to-day")
             if minutes_limit(x["pid"], x.get("team"), date):
                 flags.append(MIN_LIMIT_FLAG)
+            sf = share_flag(x, date)
+            if sf:
+                flags.append(sf)
             if x["read_edge"] >= 0.25:
                 flags.append("CHECK")
             if round(x["read_edge"], 2) < 0.10:
@@ -1253,7 +1259,7 @@ def job_rows(date, legs, night):
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"], "chance": round(calibrated(x), 3),
-                         "job": "chaser rebounds +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
+                         "job": "chaser rebounds +10%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date)] if f],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in playmaker_legs(gl, gm):
             av = avgs_of(x["pid"])
@@ -1261,7 +1267,7 @@ def job_rows(date, legs, night):
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"], "chance": round(calibrated(x), 3),
-                         "job": "creator assists +11%", "flags": ["day-to-day"] if x.get("dtd") else [],
+                         "job": "creator assists +11%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date)] if f],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
         for r in rows:
             if r.get("game") != g or "angles" in r:
@@ -1466,6 +1472,85 @@ def screen_extras(date, legs, night, avgs_of=None):
     except Exception:                                    # noqa: BLE001
         pass
     return out
+
+
+# --- Share of the team (karma, 30 Dec: "a team takes 35-50 rebounds a game") ------------------------------------
+# Expected = his share of the team's stat (last 15 games) x the team's expected total tonight (average of the
+# team's last 15 and what the opponent allowed over its last 15). Backtest 1 Nov-22 Dec, rungs at 3.00-6.00:
+# rebounds needing 1.3x+ his share expected -15% (Nov) / -23% (Dec) over 3,162; assists -15% / -14% over 2,119;
+# points 1.6x+ -14% / -26% over 763. Threes: no signal (volume drives them). claude/rebound-share-backtest-2026-12-30.md
+SHARE_STRETCH = {"REB": 1.3, "AST": 1.3, "PTS": 1.6}
+SHARE_GAMES = 15
+_SHARE_DATA = {}
+
+
+def _share_data(season):
+    """{pid: [(date, game_id, team, stats)]} and {(game_id, team): stats, ...} from the cached season game logs."""
+    if season in _SHARE_DATA:
+        return _SHARE_DATA[season]
+    import glob as _g
+    import prop_context as pc
+    players, team, meta = {}, {}, {}
+    for f in _g.glob(os.path.join(pc.ROOT, "data_cache", f"gamelog_*_{season}.json")):
+        try:
+            rows = (json.load(open(f)) or {}).get("data") or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        for r in rows:
+            if not pc.nf(r.get("MIN")):
+                continue
+            parts = str(r.get("MATCHUP", "")).split()
+            t, o = parts[0], parts[-1]
+            st = {k: pc.nf(r.get(k)) for k in SHARE_STRETCH}
+            players.setdefault(int(r["Player_ID"]), []).append((pc._date(r), r["Game_ID"], t, st))
+            tot = team.setdefault((r["Game_ID"], t), dict.fromkeys(SHARE_STRETCH, 0.0))
+            for k, v in st.items():
+                tot[k] += v
+            meta[(r["Game_ID"], t)] = (pc._date(r), o)
+    games = {}
+    for (g, t), v in team.items():
+        d, o = meta[(g, t)]
+        if (g, o) in team:
+            games.setdefault(t, []).append((d, v, team[(g, o)]))
+    for v in list(players.values()) + list(games.values()):
+        v.sort(key=lambda z: z[0])
+    _SHARE_DATA[season] = (players, team, games)
+    return _SHARE_DATA[season]
+
+
+def share_expected(pid, stat, team, opp, date):
+    """(expected tonight, his share, team total expected) for REB / AST / PTS, or None without enough games."""
+    if stat not in SHARE_STRETCH or not team or not opp:
+        return None
+    try:
+        players, totals, games = _share_data(pc_season(date))
+    except Exception:                                    # noqa: BLE001
+        return None
+    day = dt.date.fromisoformat(date)
+    h = [r for r in players.get(int(pid), []) if r[0] < day][-SHARE_GAMES:]
+    tf = [r for r in games.get(team, []) if r[0] < day][-SHARE_GAMES:]
+    oa = [r for r in games.get(opp, []) if r[0] < day][-SHARE_GAMES:]
+    if len(h) < 5 or len(tf) < 5 or len(oa) < 5:
+        return None
+    tot = sum(totals[(r[1], r[2])][stat] for r in h)
+    if tot <= 0:
+        return None
+    share = sum(r[3][stat] for r in h) / tot
+    team_exp = (sum(r[1][stat] for r in tf) / len(tf) + sum(r[2][stat] for r in oa) / len(oa)) / 2
+    return share * team_exp, share, team_exp
+
+
+def share_flag(x, date):
+    """'needs 1.4x his share (6.1 expected): skip' when the rung is too far above his share of the team's total."""
+    if x["stat"] not in SHARE_STRETCH:
+        return None
+    e = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date)
+    if not e or e[0] <= 0:
+        return None
+    ratio = (x["th"] + 0.5) / e[0]
+    if ratio > SHARE_STRETCH[x["stat"]]:
+        return f"needs {ratio:.2f}x his share ({e[0]:.1f} expected): skip"
+    return None
 
 
 # --- Calibrated chance (claude/read-calibration-2026-12-30.md) ----------------------------------------------------
@@ -1727,17 +1812,22 @@ def main(argv=None):
                 extra.append(ROLE_STRENGTH_NOTE)
             if minutes_limit(x["pid"], x.get("team"), date):
                 extra.append(MIN_LIMIT_FLAG)
+            sf = share_flag(x, date)
+            if sf:
+                extra.append(sf)
+            se = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date)
             if x.get("dtd"):
                 extra.append("day-to-day")
             if av is None:
                 extra.append("new (under 5 games)")
             rows.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
-                         f"{x['read_edge']:+.2f}", verdict(extra, x["read_edge"]), STAT_NOTE.get(x["stat"], "")])
+                         f"{x['read_edge']:+.2f}", f"{se[0]:.1f}" if se else "--", verdict(extra, x["read_edge"]),
+                         STAT_NOTE.get(x["stat"], "")])
             details.append([why(x, av, mins.get(x["pid"]), allows, kind)] + (_angle_list(x, gl, date, avgs_of) if show else []))
         if rows:
             _table("STRAIGHTS  3.00-6.00 · his job tonight · backed · $2   (Chance = calibrated: the read runs ~12 pts high)",
-                   ["Pick", "Price", "Read", "Chance", "Implied", "Edge", "Verdict", "Job"],
-                   rows, right={1, 2, 3, 4, 5}, details=details if show else None)
+                   ["Pick", "Price", "Read", "Chance", "Implied", "Edge", "Exp", "Verdict", "Job"],
+                   rows, right={1, 2, 3, 4, 5, 6}, details=details if show else None)
         else:
             print(_c("\n  STRAIGHTS  none", DIM))
         jl = job_legs(date, gl, jobs, avgs_of)
