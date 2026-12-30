@@ -52,3 +52,18 @@ def test_season_of():
     assert av.season_of("20261101") == "2026-27"
     assert av.season_of("20270315") == "2026-27"
     assert av.season_of("20270115") == "2026-27"
+
+
+def test_box_score_roster_applies_recorded_trades(monkeypatch):
+    import box_score as bs
+    cached = {"WAS": [{"PLAYER": "Anthony Davis", "PLAYER_ID": 203076}, {"PLAYER": "Trae Young", "PLAYER_ID": 1629027}],
+              "GSW": [{"PLAYER": "Draymond Green", "PLAYER_ID": 203110, "POSITION": "F"}]}
+    monkeypatch.setattr(bs, "_cached_roster", lambda abbr: [dict(r) for r in cached.get(abbr, [])])
+    monkeypatch.setattr(bs, "_roster_moves", lambda: [
+        {"player": "Anthony Davis", "pid": 203076, "from": "WAS", "to": "GSW", "date": "2026-12-29"},
+        {"player": "Draymond Green", "pid": 203110, "from": "GSW", "to": "WAS", "date": "2026-12-29"}])
+    was = [r["PLAYER"] for r in bs.roster("WAS")]
+    gsw = [r["PLAYER"] for r in bs.roster("GSW")]
+    assert "Anthony Davis" not in was and "Draymond Green" in was and "Trae Young" in was
+    assert "Anthony Davis" in gsw and "Draymond Green" not in gsw
+    assert next(r for r in bs.roster("WAS") if r["PLAYER"] == "Draymond Green")["POSITION"] == "F"

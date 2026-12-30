@@ -163,8 +163,46 @@ def nf(v):
         return 0.0
 
 
-def roster(abbr):
+def _roster_moves():
+    """data/roster_moves.json moves dated today or earlier (karma, 31 Dec 2026: the Tonight page still projected
+    Anthony Davis for WAS two days after his trade to GSW, because the cached NBA roster is fetched rarely)."""
+    try:
+        moves = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                            "data", "roster_moves.json"))).get("moves", [])
+    except (OSError, ValueError):
+        return []
+    today = datetime.date.today().isoformat()
+    return [m for m in moves if str(m.get("date", "9999")) <= today]
+
+
+def _cached_roster(abbr):
     return (read_payload(f"roster_{TEAM_ID_BY_ABBR[abbr]}") or {}).get("data") or []
+
+
+def roster(abbr):
+    """The cached roster with recorded trades applied: players traded away dropped, players traded in added
+    (their row copied from the old team's roster, or a bare row)."""
+    rows = [dict(r) for r in _cached_roster(abbr)]
+    moves = _roster_moves()
+    gone = {int(m["pid"]) for m in moves if m.get("from") == abbr and m.get("to") != abbr}
+    came = [m for m in moves if m.get("to") == abbr and m.get("from") != abbr]
+    # a later move back overrides an earlier move away
+    last = {}
+    for m in sorted(moves, key=lambda m: str(m.get("date"))):
+        last[int(m["pid"])] = m.get("to")
+    rows = [r for r in rows if not (int(r.get("PLAYER_ID") or 0) in gone and last.get(int(r.get("PLAYER_ID") or 0)) != abbr)]
+    have = {int(r.get("PLAYER_ID") or 0) for r in rows}
+    for m in came:
+        pid = int(m["pid"])
+        if pid in have or last.get(pid) != abbr:
+            continue
+        src = next((dict(r) for r in _cached_roster(m["from"]) if int(r.get("PLAYER_ID") or 0) == pid), None) \
+            if m.get("from") in TEAM_ID_BY_ABBR else None
+        row = src or {"PLAYER": m.get("player"), "PLAYER_ID": pid}
+        row["TeamID"] = TEAM_ID_BY_ABBR.get(abbr, row.get("TeamID"))
+        rows.append(row)
+        have.add(pid)
+    return rows
 
 
 def game_day(row):
