@@ -592,3 +592,19 @@ def test_share_expected_adds_a_quarter_of_an_absent_rebounders_share(monkeypatch
     assert abs(base - 0.2) < 1e-9
     assert abs(with_out - (0.2 + 0.25 * (0.2 / 0.7 - 0.2))) < 1e-9          # absent big took 30% of the boards
     assert tn.share_expected(7, "REB", "CHI", "ATL", "2026-12-29", outs={123})[1] == base  # not a regular
+
+
+def test_share_data_reloads_when_the_game_logs_change(tmp_path, monkeypatch):
+    import json as _j
+    import prop_context as pc
+    (tmp_path / "data_cache").mkdir()
+    f = tmp_path / "data_cache" / "gamelog_7_2026-27.json"
+    row = {"Player_ID": 7, "Game_ID": "g1", "GAME_DATE": "DEC 01, 2026", "MATCHUP": "CHI vs. ATL", "MIN": 30,
+           "REB": 8, "AST": 2, "PTS": 10}
+    f.write_text(_j.dumps({"data": [row]}))
+    monkeypatch.setattr(pc, "ROOT", str(tmp_path))
+    monkeypatch.setattr(tn, "_SHARE_DATA", {})
+    assert len(tn._share_data("2026-27")[0][7]) == 1
+    f.write_text(_j.dumps({"data": [row, dict(row, Game_ID="g2", GAME_DATE="DEC 03, 2026")]}))
+    os.utime(f, (f.stat().st_atime + 60, f.stat().st_mtime + 60))
+    assert len(tn._share_data("2026-27")[0][7]) == 2
