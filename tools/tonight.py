@@ -1172,7 +1172,7 @@ def job_legs(date, gl, jobs, avgs_of):
                     flags.append("day-to-day")
                 if minutes_limit(pid, x.get("team"), date):
                     flags.append(MIN_LIMIT_FLAG)
-                sf = share_flag(x, date)
+                sf = share_flag(x, date, gl)
                 if sf:
                     flags.append(sf)
                 rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
@@ -1238,7 +1238,7 @@ def job_rows(date, legs, night):
                 flags.append("day-to-day")
             if minutes_limit(x["pid"], x.get("team"), date):
                 flags.append(MIN_LIMIT_FLAG)
-            sf = share_flag(x, date)
+            sf = share_flag(x, date, gl)
             if sf:
                 flags.append(sf)
             if x["read_edge"] >= 0.25:
@@ -1259,7 +1259,7 @@ def job_rows(date, legs, night):
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"], "chance": round(calibrated(x), 3),
-                         "job": "chaser rebounds +10%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date)] if f],
+                         "job": "chaser rebounds +10%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date, gl)] if f],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in playmaker_legs(gl, gm):
             av = avgs_of(x["pid"])
@@ -1267,7 +1267,7 @@ def job_rows(date, legs, night):
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"], "chance": round(calibrated(x), 3),
-                         "job": "creator assists +11%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date)] if f],
+                         "job": "creator assists +11%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date, gl)] if f],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
         for r in rows:
             if r.get("game") != g or "angles" in r:
@@ -1511,15 +1511,29 @@ def _share_data(season):
     for (g, t), v in team.items():
         d, o = meta[(g, t)]
         if (g, o) in team:
-            games.setdefault(t, []).append((d, v, team[(g, o)]))
+            games.setdefault(t, []).append((d, v, team[(g, o)], g))
     for v in list(players.values()) + list(games.values()):
         v.sort(key=lambda z: z[0])
     _SHARE_DATA[season] = (players, team, games)
     return _SHARE_DATA[season]
 
 
-def share_expected(pid, stat, team, opp, date):
-    """(expected tonight, his share, team total expected) for REB / AST / PTS, or None without enough games."""
+# Teammates out (karma, 30 Dec): when stretch rungs land his share jumps ~1.7x; a rebounder out who took 25%+ of the
+# team's boards moved REB stretch rungs from -21% to +2%. The 15-game share undercounts him then (bias -0.6 reb), but
+# handing him a full proportional cut of the absent share overcounts (+1.6). A quarter of it removes the bias; with it,
+# REB rungs within 1.3x and someone out went -6% (96) -> +12% (186). Assists and points got worse: rebounds only.
+SHARE_OUT_WEIGHT = {"REB": 0.25}
+
+
+def _team_game_ids(totals, games, team, day):
+    """The team's game ids before `day`, oldest first."""
+    return [r[3] for r in games.get(team, []) if r[0] < day and len(r) > 3]
+
+
+def share_expected(pid, stat, team, opp, date, outs=()):
+    """(expected tonight, his share, team total expected) for REB / AST / PTS, or None without enough games.
+    `outs`: tonight's absent teammates; regulars among them (7 of the team's last 10 games) add a quarter of their
+    share, spread by his share of the rest (rebounds only)."""
     if stat not in SHARE_STRETCH or not team or not opp:
         return None
     try:
@@ -1536,15 +1550,35 @@ def share_expected(pid, stat, team, opp, date):
     if tot <= 0:
         return None
     share = sum(r[3][stat] for r in h) / tot
+    w = SHARE_OUT_WEIGHT.get(stat, 0)
+    if w and outs:
+        ids = [g for g in _team_game_ids(totals, games, team, day)][-10:]
+        ms = 0.0
+        for o_pid in set(outs) - {int(pid)}:
+            mine = [r for r in players.get(int(o_pid), []) if r[0] < day and r[2] == team]
+            if sum(1 for r in mine if r[1] in ids) < 7:
+                continue                                 # not a regular lately: already missing from his 15 games
+            o_h = mine[-SHARE_GAMES:]
+            o_tot = sum(totals[(r[1], r[2])][stat] for r in o_h)
+            ms += sum(r[3][stat] for r in o_h) / o_tot if o_tot else 0
+        ms = min(ms, 0.8)
+        share += w * (share / (1 - ms) - share)
     team_exp = (sum(r[1][stat] for r in tf) / len(tf) + sum(r[2][stat] for r in oa) / len(oa)) / 2
     return share * team_exp, share, team_exp
 
 
-def share_flag(x, date):
+def _outs(gl, team):
+    try:
+        return set(out_pids(gl, team)) if gl and team else set()
+    except Exception:                                    # noqa: BLE001
+        return set()
+
+
+def share_flag(x, date, gl=None):
     """'needs 1.4x his share (6.1 expected): skip' when the rung is too far above his share of the team's total."""
     if x["stat"] not in SHARE_STRETCH:
         return None
-    e = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date)
+    e = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date, outs=_outs(gl, x.get("team")))
     if not e or e[0] <= 0:
         return None
     ratio = (x["th"] + 0.5) / e[0]
@@ -1812,10 +1846,10 @@ def main(argv=None):
                 extra.append(ROLE_STRENGTH_NOTE)
             if minutes_limit(x["pid"], x.get("team"), date):
                 extra.append(MIN_LIMIT_FLAG)
-            sf = share_flag(x, date)
+            sf = share_flag(x, date, gl)
             if sf:
                 extra.append(sf)
-            se = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date)
+            se = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date, outs=_outs(gl, x.get("team")))
             if x.get("dtd"):
                 extra.append("day-to-day")
             if av is None:

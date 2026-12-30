@@ -557,7 +557,7 @@ def test_calibrated_chance_is_mostly_the_market(monkeypatch):
 
 
 def test_share_flag_skips_a_rung_far_above_his_share(monkeypatch):
-    monkeypatch.setattr(tn, "share_expected", lambda pid, stat, team, opp, date: (5.0, 0.12, 42.0))
+    monkeypatch.setattr(tn, "share_expected", lambda pid, stat, team, opp, date, outs=(): (5.0, 0.12, 42.0))
     x = {"pid": 1, "stat": "REB", "team": "CHI", "opp": "ATL", "th": 7.5}
     assert tn.share_flag(x, "2026-12-29").startswith("needs 1.60x his share")
     assert "SKIP" in tn.verdict([tn.share_flag(x, "2026-12-29")], 0.15)
@@ -576,3 +576,19 @@ def test_share_expected_from_game_logs(monkeypatch):
     exp, share, team_exp = tn.share_expected(7, "REB", "CHI", "ATL", "2026-12-29")
     assert abs(share - 0.2) < 1e-9 and abs(team_exp - 44.0) < 1e-9 and abs(exp - 8.8) < 1e-9
     assert tn.share_expected(7, "FG3M", "CHI", "ATL", "2026-12-29") is None
+
+
+def test_share_expected_adds_a_quarter_of_an_absent_rebounders_share(monkeypatch):
+    d = dt.date
+    days = range(1, 12)
+    players = {7: [(d(2026, 12, i), f"g{i}", "CHI", {"REB": 8.0, "AST": 0, "PTS": 0}) for i in days],
+               9: [(d(2026, 12, i), f"g{i}", "CHI", {"REB": 12.0, "AST": 0, "PTS": 0}) for i in days]}
+    totals = {(f"g{i}", "CHI"): {"REB": 40.0, "AST": 0, "PTS": 0} for i in days}
+    games = {"CHI": [(d(2026, 12, i), {"REB": 40.0}, {"REB": 44.0}, f"g{i}") for i in days],
+             "ATL": [(d(2026, 12, i), {"REB": 42.0}, {"REB": 48.0}, f"a{i}") for i in days]}
+    monkeypatch.setattr(tn, "_share_data", lambda season: (players, totals, games))
+    base = tn.share_expected(7, "REB", "CHI", "ATL", "2026-12-29")[1]
+    with_out = tn.share_expected(7, "REB", "CHI", "ATL", "2026-12-29", outs={9})[1]
+    assert abs(base - 0.2) < 1e-9
+    assert abs(with_out - (0.2 + 0.25 * (0.2 / 0.7 - 0.2))) < 1e-9          # absent big took 30% of the boards
+    assert tn.share_expected(7, "REB", "CHI", "ATL", "2026-12-29", outs={123})[1] == base  # not a regular
