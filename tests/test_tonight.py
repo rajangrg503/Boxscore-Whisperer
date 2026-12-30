@@ -544,3 +544,12 @@ def test_verdict_words_and_table_alignment(capsys):
 def test_player_name_uses_tonights_lines_for_rookies():
     tn._LEG_NAMES[99999901] = "Caleb Wilson"
     assert tn.player_name(99999901) == "Wilson"
+
+
+def test_calibrated_chance_is_mostly_the_market(monkeypatch):
+    import parlay_builder as pb
+    monkeypatch.setattr(tn, "_CAL", {})
+    fair = pb.fair_prob(3.0, "P", {})
+    c = tn.calibrated({"price": 3.0, "stat": "PTS", "read": 0.60})
+    assert abs(c - (0.1 * 0.60 + 0.9 * fair)) < 1e-9 and c < 0.36
+    assert tn.calibrated({"price": 3.0, "stat": "PTS"}) == fair

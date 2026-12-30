@@ -895,6 +895,7 @@ with jobs_tab:
         st.dataframe(
             [{"Pick": r["pick"] + ("  (already bet on him)" if r["pid"] in BET_PIDS else ""),
               "Game": r["game"], "Price": f"{r['price']:.2f}", "Read": pct(r["read"]),
+              "Chance (calibrated)": pct(r.get("chance")) if r.get("chance") is not None else "--",
               "Price implies": pct(1 / r["price"]), "Edge": f"{100 * r['edge']:+.0f}%", "Job": r["job"],
               "Why": r["why"], "Flags": ", ".join(r["flags"]),
               "Angles": "  ·  ".join(r.get("angles") or [])} for r in part],

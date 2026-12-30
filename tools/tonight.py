@@ -1176,6 +1176,7 @@ def job_legs(date, gl, jobs, avgs_of):
                              "team": x.get("team"), "opp": x.get("opp"), "role_a": role_a,
                              "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
                              "read": x.get("read") or 0, "edge": x.get("read_edge") or 0, "flags": flags,
+                             "chance": round(calibrated(x), 3),
                              "now": round(now_avg, 1), "job": "RA (glue)" if st == "RA" else STAT_NOTE.get(st, ""),
                              "why": f"now {now_avg:.1f} v season {season_avg:.1f}" + (f" ({note})" if note else "")})
     # glue RA first, then the biggest gap between his current role and the line
@@ -1241,7 +1242,7 @@ def job_rows(date, legs, night):
             rows.append({"kind": "straight", "game": g, "player": x["player"], "pid": x["pid"], "stat": x["stat"],
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
-                         "edge": x["read_edge"],
+                         "edge": x["read_edge"], "chance": round(calibrated(x), 3),
                          "job": STAT_NOTE.get(x["stat"], ""), "flags": flags,
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         rows += job_legs(date, gl, jobs, avgs_of)
@@ -1251,7 +1252,7 @@ def job_rows(date, legs, night):
             rows.append({"kind": "rebounder", "game": g, "player": x["player"], "pid": x["pid"], "stat": "REB",
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
-                         "edge": x["read_edge"],
+                         "edge": x["read_edge"], "chance": round(calibrated(x), 3),
                          "job": "chaser rebounds +10%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in playmaker_legs(gl, gm):
@@ -1259,7 +1260,7 @@ def job_rows(date, legs, night):
             rows.append({"kind": "playmaker", "game": g, "player": x["player"], "pid": x["pid"], "stat": "AST",
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
-                         "edge": x["read_edge"],
+                         "edge": x["read_edge"], "chance": round(calibrated(x), 3),
                          "job": "creator assists +11%", "flags": ["day-to-day"] if x.get("dtd") else [],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
         for r in rows:
@@ -1465,6 +1466,24 @@ def screen_extras(date, legs, night, avgs_of=None):
     except Exception:                                    # noqa: BLE001
         pass
     return out
+
+
+# --- Calibrated chance (claude/read-calibration-2026-12-30.md) ----------------------------------------------------
+# 182,592 legs, 1 Nov-22 Dec: on legs the read backs, it says 64% and they land 51% (market 53%); best predictor is
+# about 10% read + 90% the market's fair chance. Shown next to the read so the screen stops flattering picks.
+CALIB_READ_WEIGHT = 0.1
+_CAL = None
+
+
+def calibrated(x):
+    """0.1 x read + 0.9 x Sportsbet's fair chance (price with the margin out), or the fair chance alone."""
+    global _CAL
+    import parlay_builder as pb
+    if _CAL is None:
+        _CAL = pb.load_cal()
+    fair = pb.fair_prob(x["price"], pb.STAT_CLASS.get(x["stat"], "C"), _CAL)
+    r = x.get("read")
+    return fair if r is None else CALIB_READ_WEIGHT * r + (1 - CALIB_READ_WEIGHT) * fair
 
 
 # --- Screen layout (karma, 30 Dec: "can terminal show me all these in table form ... easier to the eyes") -----------
@@ -1712,20 +1731,21 @@ def main(argv=None):
                 extra.append("day-to-day")
             if av is None:
                 extra.append("new (under 5 games)")
-            rows.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{1 / x['price']:.0%}", f"{x['read_edge']:+.2f}",
-                         verdict(extra, x["read_edge"]), STAT_NOTE.get(x["stat"], "")])
+            rows.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
+                         f"{x['read_edge']:+.2f}", verdict(extra, x["read_edge"]), STAT_NOTE.get(x["stat"], "")])
             details.append([why(x, av, mins.get(x["pid"]), allows, kind)] + (_angle_list(x, gl, date, avgs_of) if show else []))
         if rows:
-            _table("STRAIGHTS  3.00-6.00 · his job tonight · backed · $2", ["Pick", "Price", "Read", "Implied", "Edge", "Verdict", "Job"],
-                   rows, right={1, 2, 3, 4}, details=details if show else None)
+            _table("STRAIGHTS  3.00-6.00 · his job tonight · backed · $2   (Chance = calibrated: the read runs ~12 pts high)",
+                   ["Pick", "Price", "Read", "Chance", "Implied", "Edge", "Verdict", "Job"],
+                   rows, right={1, 2, 3, 4, 5}, details=details if show else None)
         else:
             print(_c("\n  STRAIGHTS  none", DIM))
         jl = job_legs(date, gl, jobs, avgs_of)
         if jl:
-            _table("JOB LEGS  whatever the price · paper test", ["Pick", "Price", "Read", "Implied", "Now v season", "Verdict"],
-                   [[r["pick"], f"{r['price']:.2f}", f"{r['read']:.0%}", f"{1 / r['price']:.0%}", f"{r['now']:.1f} v {_season_of(r)}",
+            _table("JOB LEGS  whatever the price · paper test", ["Pick", "Price", "Read", "Chance", "Implied", "Now v season", "Verdict"],
+                   [[r["pick"], f"{r['price']:.2f}", f"{r['read']:.0%}", f"{r.get('chance', 0):.0%}", f"{1 / r['price']:.0%}", f"{r['now']:.1f} v {_season_of(r)}",
                      verdict([f for f in r["flags"] if not f.startswith("line under")], r["read"] - 1 / r["price"], job=True)] for r in jl],
-                   right={1, 2, 3}, details=[[r["why"]] + _angle_list(r, gl, date, avgs_of, role_a=r.get("role_a")) for r in jl] if show else None)
+                   right={1, 2, 3, 4}, details=[[r["why"]] + _angle_list(r, gl, date, avgs_of, role_a=r.get("role_a")) for r in jl] if show else None)
         jm = game_map(date, gl, avgs_of)          # multi/SGM legs: anything that is part of his game
         mu = minutes_up(gl, mins, jobs=jm)
         if mu:
