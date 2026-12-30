@@ -608,3 +608,20 @@ def test_share_data_reloads_when_the_game_logs_change(tmp_path, monkeypatch):
     f.write_text(_j.dumps({"data": [row, dict(row, Game_ID="g2", GAME_DATE="DEC 03, 2026")]}))
     os.utime(f, (f.stat().st_atime + 60, f.stat().st_mtime + 60))
     assert len(tn._share_data("2026-27")[0][7]) == 2
+
+
+def test_role_may_end_when_the_absent_regular_is_back(monkeypatch):
+    d = dt.date
+    gids = [f"g{i}" for i in range(1, 13)]
+    days = {g: d(2026, 12, i) for i, g in enumerate(gids, 1)}
+    # player 7 plays 15 min with big 9, 30 min in the last 4 games, which 9 missed
+    players = {7: [(days[g], g, "CHA", {"REB": 4, "AST": 1, "PTS": 6, "MIN": 30 if i >= 8 else 15}) for i, g in enumerate(gids)],
+               9: [(days[g], g, "CHA", {"REB": 8, "AST": 2, "PTS": 15, "MIN": 30}) for i, g in enumerate(gids) if i < 8]}
+    games = {"CHA": [(days[g], {}, {}, g) for g in gids]}
+    monkeypatch.setattr(tn, "_share_data", lambda season: (players, {}, games))
+    monkeypatch.setattr(tn, "_mate_name", lambda pid: "Naz Reid")
+    monkeypatch.setattr(tn, "_ROLE_END", {})
+    f = tn.role_may_end(7, "CHA", "2026-12-29")
+    assert f and f.startswith("role may end: Naz Reid back?") and "30 min without him, 15 with" in f
+    assert tn.role_may_end(7, "CHA", "2026-12-29", outs={9}) is None        # still out tonight: the role holds
+    assert "⚠ role may end" in tn.verdict([f], 0.15) and "SKIP" not in tn.verdict([f], 0.15)

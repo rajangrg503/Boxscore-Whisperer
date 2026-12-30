@@ -1175,6 +1175,9 @@ def job_legs(date, gl, jobs, avgs_of):
                 sf = share_flag(x, date, gl)
                 if sf:
                     flags.append(sf)
+                re_ = role_may_end(pid, x.get("team"), date, _outs(gl, x.get("team")))
+                if re_:
+                    flags.append(re_)
                 rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
                              "team": x.get("team"), "opp": x.get("opp"), "role_a": role_a,
                              "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
@@ -1241,6 +1244,9 @@ def job_rows(date, legs, night):
             sf = share_flag(x, date, gl)
             if sf:
                 flags.append(sf)
+            re_ = role_may_end(x["pid"], x.get("team"), date, _outs(gl, x.get("team")))
+            if re_:
+                flags.append(re_)
             if x["read_edge"] >= 0.25:
                 flags.append("CHECK")
             if round(x["read_edge"], 2) < 0.10:
@@ -1259,7 +1265,7 @@ def job_rows(date, legs, night):
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"], "chance": round(calibrated(x), 3),
-                         "job": "chaser rebounds +10%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date, gl)] if f],
+                         "job": "chaser rebounds +10%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date, gl), role_may_end(x["pid"], x.get("team"), date, _outs(gl, x.get("team")))] if f],
                          "why": why(x, av, mins.get(x["pid"]), allows, kind)})
         for x in playmaker_legs(gl, gm):
             av = avgs_of(x["pid"])
@@ -1267,7 +1273,7 @@ def job_rows(date, legs, night):
                          "team": x.get("team"), "opp": x.get("opp"),
                          "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"], "read": x["read"],
                          "edge": x["read_edge"], "chance": round(calibrated(x), 3),
-                         "job": "creator assists +11%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date, gl)] if f],
+                         "job": "creator assists +11%", "flags": (["day-to-day"] if x.get("dtd") else []) + [f for f in [share_flag(x, date, gl), role_may_end(x["pid"], x.get("team"), date, _outs(gl, x.get("team")))] if f],
                          "why": f"avg {av['AST']:.1f} AST, {av['MIN']:.0f} min" if av else ""})
         for r in rows:
             if r.get("game") != g or "angles" in r:
@@ -1504,10 +1510,11 @@ def _share_data(season):
             parts = str(r.get("MATCHUP", "")).split()
             t, o = parts[0], parts[-1]
             st = {k: pc.nf(r.get(k)) for k in SHARE_STRETCH}
-            players.setdefault(int(r["Player_ID"]), []).append((pc._date(r), r["Game_ID"], t, st))
             tot = team.setdefault((r["Game_ID"], t), dict.fromkeys(SHARE_STRETCH, 0.0))
             for k, v in st.items():
                 tot[k] += v
+            st["MIN"] = pc.nf(r.get("MIN"))
+            players.setdefault(int(r["Player_ID"]), []).append((pc._date(r), r["Game_ID"], t, st))
             meta[(r["Game_ID"], t)] = (pc._date(r), o)
     games = {}
     for (g, t), v in team.items():
@@ -1589,6 +1596,60 @@ def share_flag(x, date, gl=None):
     return None
 
 
+# --- Role may end (karma, 30 Dec: Kalkbrenner 21-31 min while Naz Reid was out, 4 min the night Naz came back) ----
+# A regular (60%+ of the team's games) who missed 3+ of the team's last 5 and isn't on tonight's out list, while this
+# player's minutes in those games were 1.2x+ his minutes with him. Backtest 1 Nov-22 Dec, overs at 1.50-6.00 the
+# builder backed: flagged -18.8% (903) v -4.3% (21,439); straight-type rungs -25% (59) v +6%. Not steady by month
+# (Nov -39% v -4%, Dec +1% v -4%), so a warning on the pick, not a skip. Paper-tracked.
+ROLE_END_MIN_RATIO = 1.2
+_ROLE_END = {}
+
+
+def role_may_end(pid, team, date, outs=()):
+    """'role may end: Naz Reid back (31 min without him, 18 with)' or None."""
+    key = (int(pid), team, date, frozenset(outs or ()))
+    if key in _ROLE_END:
+        return _ROLE_END[key]
+    _ROLE_END[key] = None
+    try:
+        players, totals, games = _share_data(pc_season(date))
+    except Exception:                                    # noqa: BLE001
+        return None
+    day = dt.date.fromisoformat(date)
+    season = [g[3] for g in games.get(team, []) if g[0] < day and len(g) > 3]
+    if len(season) < 10 or not team:
+        return None
+    in_game = {}
+    for p_, rows in players.items():
+        for r in rows:
+            if r[2] == team:
+                in_game.setdefault(r[1], {})[p_] = r[3].get("MIN", 0)
+    mine = {g: m for g, ms in in_game.items() for p_, m in ms.items() if p_ == int(pid)}
+    last5 = season[-5:]
+    for mate in {p_ for g in season for p_ in in_game.get(g, {})} - {int(pid)} - set(outs or ()):
+        played = [g for g in season if mate in in_game.get(g, {})]
+        if len(played) < 0.6 * len(season):
+            continue
+        missed = [g for g in last5 if mate not in in_game.get(g, {})]
+        if len(missed) < 3:
+            continue
+        without = [mine[g] for g in missed if g in mine]
+        with_ = [mine[g] for g in played if g in mine][-10:]
+        if len(without) >= 2 and len(with_) >= 3 and sum(without) / len(without) >= ROLE_END_MIN_RATIO * sum(with_) / len(with_):
+            _ROLE_END[key] = (f"role may end: {_mate_name(mate)} back? ({sum(without) / len(without):.0f} min without him, "
+                              f"{sum(with_) / len(with_):.0f} with)")
+            break
+    return _ROLE_END[key]
+
+
+def _mate_name(pid):
+    try:
+        from nba_api.stats.static import players as _p
+        return (_p.find_player_by_id(pid) or {}).get("full_name") or str(pid)
+    except Exception:                                    # noqa: BLE001
+        return str(pid)
+
+
 # --- Calibrated chance (claude/read-calibration-2026-12-30.md) ----------------------------------------------------
 # 182,592 legs, 1 Nov-22 Dec: on legs the read backs, it says 64% and they land 51% (market 53%); best predictor is
 # about 10% read + 90% the market's fair chance. Shown next to the read so the screen stops flattering picks.
@@ -1662,6 +1723,8 @@ def verdict(flags, edge=None, job=False):
         tags.append("far rung")
     if any("strength bar" in f for f in fl):
         tags.append("paper")
+    if any(f.startswith("role may end") for f in fl):
+        tags.append("⚠ role may end")
     if any("new team" in f for f in fl):
         tags.append("new team $1-2")
     if any(f.startswith("new (") for f in fl):
@@ -1851,6 +1914,9 @@ def main(argv=None):
             sf = share_flag(x, date, gl)
             if sf:
                 extra.append(sf)
+            re_ = role_may_end(x["pid"], x.get("team"), date, _outs(gl, x.get("team")))
+            if re_:
+                extra.append(re_)
             se = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date, outs=_outs(gl, x.get("team")))
             if x.get("dtd"):
                 extra.append("day-to-day")
