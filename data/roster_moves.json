@@ -1,11 +1,85 @@
 {
   "_about": "Trades and other moves the injury list never shows (karma, 17 Dec 2026). game_read treats a player who left a team as 'out' for that team from the move's date, so the without-teammates blend reads his old teammates on the games they played without him. Add a row per player who moved: player, pid, from, to, date (first US date he is no longer on 'from').",
   "moves": [
-    {"player": "Michael Porter Jr.", "pid": 1629008, "from": "BKN", "to": "NOP", "date": "2026-12-11", "why": "traded BKN -> NOP (last BKN game 10 Dec, first NOP game 13 Dec)"},
-    {"player": "Aaron Gordon", "pid": 203932, "from": "DEN", "to": "LAC", "date": "2026-12-17", "why": "traded with Zeke Nnaji and a 2031 1st to LAC for Rui Hachimura, Derrick Jones Jr., Kris Dunn (Shams, 17 Dec AEDT)"},
-    {"player": "Zeke Nnaji", "pid": 1630192, "from": "DEN", "to": "LAC", "date": "2026-12-17", "why": "same trade"},
-    {"player": "Rui Hachimura", "pid": 1629060, "from": "LAC", "to": "DEN", "date": "2026-12-17", "why": "same trade"},
-    {"player": "Derrick Jones Jr.", "pid": 1627884, "from": "LAC", "to": "DEN", "date": "2026-12-17", "why": "same trade"},
-    {"player": "Kris Dunn", "pid": 1627739, "from": "LAC", "to": "DEN", "date": "2026-12-17", "why": "same trade"}
+    {
+      "player": "Michael Porter Jr.",
+      "pid": 1629008,
+      "from": "BKN",
+      "to": "NOP",
+      "date": "2026-12-11",
+      "why": "traded BKN -> NOP (last BKN game 10 Dec, first NOP game 13 Dec)"
+    },
+    {
+      "player": "Aaron Gordon",
+      "pid": 203932,
+      "from": "DEN",
+      "to": "LAC",
+      "date": "2026-12-17",
+      "why": "traded with Zeke Nnaji and a 2031 1st to LAC for Rui Hachimura, Derrick Jones Jr., Kris Dunn (Shams, 17 Dec AEDT)"
+    },
+    {
+      "player": "Zeke Nnaji",
+      "pid": 1630192,
+      "from": "DEN",
+      "to": "LAC",
+      "date": "2026-12-17",
+      "why": "same trade"
+    },
+    {
+      "player": "Rui Hachimura",
+      "pid": 1629060,
+      "from": "LAC",
+      "to": "DEN",
+      "date": "2026-12-17",
+      "why": "same trade"
+    },
+    {
+      "player": "Derrick Jones Jr.",
+      "pid": 1627884,
+      "from": "LAC",
+      "to": "DEN",
+      "date": "2026-12-17",
+      "why": "same trade"
+    },
+    {
+      "player": "Kris Dunn",
+      "pid": 1627739,
+      "from": "LAC",
+      "to": "DEN",
+      "date": "2026-12-17",
+      "why": "same trade"
+    },
+    {
+      "player": "Anthony Davis",
+      "pid": 203076,
+      "from": "WAS",
+      "to": "GSW",
+      "date": "2026-12-29",
+      "why": "traded for Draymond Green, Kristaps Porzingis, Moses Moody and a 2032 1st (Shams/ESPN, 29 Dec US). karma flagged it 31 Dec AEDT: the journal still projected him for WAS"
+    },
+    {
+      "player": "Draymond Green",
+      "pid": 203110,
+      "from": "GSW",
+      "to": "WAS",
+      "date": "2026-12-29",
+      "why": "same trade; buyout or re-route possible"
+    },
+    {
+      "player": "Kristaps Porziņģis",
+      "pid": 204001,
+      "from": "GSW",
+      "to": "WAS",
+      "date": "2026-12-29",
+      "why": "same trade; stepped away from basketball in preseason, buyout expected"
+    },
+    {
+      "player": "Moses Moody",
+      "pid": 1630541,
+      "from": "GSW",
+      "to": "WAS",
+      "date": "2026-12-29",
+      "why": "same trade; rehabbing a torn patellar tendon, about a month away"
+    }
   ]
 }
