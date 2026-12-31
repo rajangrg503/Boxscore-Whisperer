@@ -707,3 +707,15 @@ def test_only_hard_rules_still_skip():
     assert "SKIP" in tn.verdict([tn.MIN_LIMIT_FLAG], 0.15)
     v = tn.verdict(["main threes line 3.5+: -36%, skip", "rebound CHECK -23%: skip"], 0.15)
     assert "SKIP" not in v and "threes line 3.5+" in v and "rebound CHECK" in v
+
+
+def test_combo_note_follows_role(monkeypatch):
+    roles = {1: "scoring guard", 2: "rebounding wing", 3: "big"}
+    monkeypatch.setattr(tn, "player_role_of", lambda pid, date: roles.get(pid))
+    assert tn.combo_note({"pid": 1, "stat": "PR"}, "2026-12-31") == "scoring guard → PA, not PR"
+    assert tn.combo_note({"pid": 1, "stat": "PA"}, "2026-12-31") is None
+    assert tn.combo_note({"pid": 2, "stat": "PR"}, "2026-12-31") is None
+    assert tn.combo_note({"pid": 3, "stat": "PA"}, "2026-12-31") == "big → PR, not PA"
+    assert tn.combo_note({"pid": 1, "stat": "PTS"}, "2026-12-31") is None
+    v = tn.verdict(["scoring guard → PA, not PR (skip)"], 0.15, job=True)
+    assert "SKIP" not in v and "PA, not PR" in v

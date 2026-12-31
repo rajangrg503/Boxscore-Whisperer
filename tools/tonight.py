@@ -1952,6 +1952,37 @@ def backed_board(legs):
             best[k] = (e, x)
     return [x for _, x in sorted(best.values(), key=lambda t: -t[0])]
 
+
+# karma, 1 Jan: "PA lines for guards" (his standing rule; 29 Nov backtest PA -0.7% v PR -3.1%) and "wings are there
+# to help in rebounding though. context matters". CJ McCollum (0 reb, PA 16 v PR 10) and Harden lost PR legs on 1 Jan.
+# Combo by the game read's role: handlers and scorers PA, rebounding wings and bigs PR/RA, point forwards PRA.
+ROLE_COMBOS = {"lead guard": ("PA", "PRA"), "scoring guard": ("PA",), "guard": ("PA",),
+               "shooting wing": ("PA",), "point forward": ("PRA", "PA", "RA"),
+               "rebounding wing": ("PR", "RA", "PRA"), "wing": ("PR", "PA", "PRA", "RA"),
+               "big": ("PR", "RA", "PRA")}
+_ROLE_CACHE = {}
+
+
+def player_role_of(pid, date):
+    if pid not in _ROLE_CACHE:
+        try:
+            import game_read as gr
+            _ROLE_CACHE[pid] = gr.player_role(pid, season=pc_season(date))
+        except Exception:                                # noqa: BLE001
+            _ROLE_CACHE[pid] = None
+    return _ROLE_CACHE[pid]
+
+
+def combo_note(x, date):
+    """'role: PA, not PR' when a combo leg isn't the one his role suits; None otherwise."""
+    if x["stat"] not in ("PR", "PA", "RA", "PRA"):
+        return None
+    role = player_role_of(x["pid"], date)
+    ok = ROLE_COMBOS.get(role)
+    if not ok or x["stat"] in ok:
+        return None
+    return f"{role} → {ok[0]}, not {x['stat']}"
+
 def verdict(flags, edge=None, job=False):
     """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
     fl = [f for f in flags if f]
@@ -2225,6 +2256,9 @@ def main(argv=None):
                     pass
                 if x.get("dtd"):
                     notes.append("day-to-day")
+                cn = combo_note(x, date)
+                if cn:
+                    notes.append(cn + " (skip)")
                 rows_b.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{x['read'] - 1 / x['price']:+.2f}",
                                verdict(notes, x["read"] - 1 / x["price"], job=True)])
             _table(f"ALL BACKED  {len(bb)} picks · one per player-stat · best edge first · notes only (skips: v MIL, v DEN 3.00+, minutes limit)",
