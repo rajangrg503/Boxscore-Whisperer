@@ -50,12 +50,14 @@ def rule_flags(x, big=False, new_team=False):
     opp = x.get("opp")
     if opp in BLOWOUT_OPP:
         f.append(f"v {opp}: blowout rule, skip")
-    if opp == "DEN" and x["price"] >= 3.0:
-        f.append("v DEN 3.00+ rung: -31%, skip")
+    if opp == "DEN" and x["price"] >= 3.0:     # re-tested 1 Jan: -17.4% (192) v -8.5%; Nov -13%, Dec -29%: holds
+        f.append("v DEN 3.00+ rung: -31%, skip")   # (v DEN at 1.50-3.00 is +13.8% (430): short legs are fine)
     if opp == "OKC" and x["stat"] == "FG3M":
         f.append("threes v OKC +11%")
     if x["stat"] == "AST" and big:
-        f.append("big v pressure D +11%" if opp in PRESSURE else "big's assists, no pressure D: skip")
+        # Re-tested 1 Jan (backed AST 1.50-6.00): v pressure +14.9% (113); no pressure -17.4% (270) but Nov -35.3%,
+        # Dec +13.3% (99): flipped by month, so a warning now, not a skip (karma, 1 Jan: Gobert 4+ AST v DEN).
+        f.append("big v pressure D +15%" if opp in PRESSURE else "big's assists, no pressure D: Nov -35%, Dec +13%")
     if x["stat"] == "REB" and x["read_edge"] >= 0.25:
         f.append("rebound CHECK -23%: skip")
     if new_team:
@@ -1916,6 +1918,21 @@ def position_assist_legs(legs, date):
             best[x["pid"]] = dict(x, pos=p, pos_rank=rk)
     return sorted(best.values(), key=lambda x: x["pos_rank"])
 
+
+def non_points_legs(legs, top=4):
+    """Best backed rebounds / threes / assists / combo legs at 1.70-4.00, one per player, by read edge. Shown
+    when the night's straights are all points (karma, 1 Jan: "what is all these pts only ... that's bad"):
+    the filters had removed every other stat, and backed points overs were the worst stat on 29 Nov (-21%)."""
+    best = {}
+    for x in legs:
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] == "PTS" or x.get("is_out")
+                or not (1.7 <= x["price"] <= 4.0)):
+            continue
+        e = x["read"] - 1 / x["price"]
+        if x["pid"] not in best or e > best[x["pid"]][0]:
+            best[x["pid"]] = (e, x)
+    return [x for _, x in sorted(best.values(), key=lambda t: -t[0])][:top]
+
 def verdict(flags, edge=None, job=False):
     """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
     fl = [f for f in flags if f]
@@ -2151,6 +2168,13 @@ def main(argv=None):
                    rows, right={1, 2, 3, 4, 5, 6}, details=details if show else None)
         else:
             print(_c("\n  STRAIGHTS  none", DIM))
+        if not st or all(x["stat"] == "PTS" for x in st):
+            np_ = non_points_legs(gl)
+            if np_:
+                _table("NOT ONLY POINTS  straights are all points (or none): best backed rebounds/threes/assists/combos",
+                       ["Pick", "Price", "Read", "Chance", "Implied"],
+                       [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}"]
+                        for x in np_], right={1, 2, 3, 4})
         _roles = {}
 
         def role_of(pid, team):

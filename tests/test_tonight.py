@@ -76,7 +76,7 @@ def test_rule_flags_mark_karmas_rules():
     x = _leg(1, "FG3M", 3.5, 0.12); x["opp"] = "OKC"
     assert tn.rule_flags(x) == ["threes v OKC +11%"]
     y = _leg(2, "AST", 4.0, 0.12); y["opp"] = "TOR"
-    assert tn.rule_flags(y, big=True) == ["big v pressure D +11%"]
+    assert tn.rule_flags(y, big=True) == ["big v pressure D +15%"]
     z = _leg(3, "PTS", 4.0, 0.12); z["opp"] = "MIL"
     assert tn.rule_flags(z, new_team=True) == ["v MIL: blowout rule, skip", "new team: $1-2"]
     w = _leg(4, "REB", 4.0, 0.27); w["opp"] = "DEN"
@@ -688,3 +688,13 @@ def test_position_assist_legs_keep_backed_assists_v_top7_defences(monkeypatch):
     ]
     out = tn.position_assist_legs(legs, "2026-12-31")
     assert [(x["pid"], x["th"], x["pos_rank"]) for x in out] == [(1, 6, 3)]
+
+
+def test_non_points_legs_best_backed_other_stats():
+    legs = [{"pid": 1, "stat": "PTS", "kind": "alt", "price": 3.0, "read": 0.6, "backed": "backed"},
+            {"pid": 2, "stat": "REB", "kind": "over", "price": 1.8, "read": 0.72, "backed": "backed"},
+            {"pid": 2, "stat": "RA", "kind": "over", "price": 1.9, "read": 0.6, "backed": "backed"},
+            {"pid": 3, "stat": "AST", "kind": "alt", "price": 3.9, "read": 0.37, "backed": "backed"},
+            {"pid": 4, "stat": "FG3M", "kind": "alt", "price": 1.5, "read": 0.9, "backed": "backed"}]
+    out = tn.non_points_legs(legs)
+    assert [(x["pid"], x["stat"]) for x in out] == [(2, "REB"), (3, "AST")]
