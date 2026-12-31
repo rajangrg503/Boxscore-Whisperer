@@ -712,10 +712,14 @@ def test_only_hard_rules_still_skip():
 def test_combo_note_follows_role(monkeypatch):
     roles = {1: "scoring guard", 2: "rebounding wing", 3: "big"}
     monkeypatch.setattr(tn, "player_role_of", lambda pid, date: roles.get(pid))
+    monkeypatch.setattr(tn, "season_avgs", lambda pid, date, season: {4: {"AST": 6, "REB": 11}}.get(pid, {"AST": 2, "REB": 3}))
     assert tn.combo_note({"pid": 1, "stat": "PR"}, "2026-12-31") == "scoring guard → PA, not PR"
     assert tn.combo_note({"pid": 1, "stat": "PA"}, "2026-12-31") is None
     assert tn.combo_note({"pid": 2, "stat": "PR"}, "2026-12-31") is None
     assert tn.combo_note({"pid": 3, "stat": "PA"}, "2026-12-31") == "big → PR, not PA"
     assert tn.combo_note({"pid": 1, "stat": "PTS"}, "2026-12-31") is None
+    roles[4] = "big"
+    assert tn.combo_note({"pid": 4, "stat": "PA"}, "2026-12-31") is None     # passing big (KAT)
+    assert tn.combo_note({"pid": 1, "stat": "PRA"}, "2026-12-31") is None
     v = tn.verdict(["scoring guard → PA, not PR (skip)"], 0.15, job=True)
     assert "SKIP" not in v and "PA, not PR" in v

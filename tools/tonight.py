@@ -1977,9 +1977,17 @@ def combo_note(x, date):
     """'role: PA, not PR' when a combo leg isn't the one his role suits; None otherwise."""
     if x["stat"] not in ("PR", "PA", "RA", "PRA"):
         return None
+    if x["stat"] == "PRA":                       # all three: fine for anyone
+        return None
     role = player_role_of(x["pid"], date)
     ok = ROLE_COMBOS.get(role)
     if not ok or x["stat"] in ok:
+        return None
+    try:                                         # passing bigs (KAT, Sengun) and rebounding guards keep both
+        av = season_avgs(x["pid"], date, pc_season(date)) or {}
+    except Exception:                            # noqa: BLE001
+        av = {}
+    if (x["stat"] in ("PA", "RA") and av.get("AST", 0) >= 4) or (x["stat"] in ("PR", "RA") and av.get("REB", 0) >= 6):
         return None
     return f"{role} → {ok[0]}, not {x['stat']}"
 
