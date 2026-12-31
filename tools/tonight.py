@@ -1781,11 +1781,14 @@ def straights_multi(picks, cap=4):
     """karma, 31 Dec: 'i want a multi like that everytime' -- the night's clean straights (no skip flag) also go
     on as one $2 multi, as Joe 20+ / Pritchard 20+ / Ace 20+ did on 30 Dec (59.33). One leg per player, the
     best-chance legs first, at most `cap` legs (3-4 leg multis are the core). None if under 2 legs."""
-    seen, legs = set(), []
+    seen, games, legs = set(), set(), []
     for x in sorted(picks, key=lambda x: -calibrated(x)):
-        if x["pid"] in seen:
+        g = x.get("game")
+        if x["pid"] in seen or (g and g in games):     # a Sportsbet multi takes one leg per game (else it's an SGM)
             continue
         seen.add(x["pid"])
+        if g:
+            games.add(g)
         legs.append(x)
     legs = legs[:cap]
     if len(legs) < 2:
