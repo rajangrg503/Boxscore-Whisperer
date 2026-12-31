@@ -607,6 +607,8 @@ def test_share_data_reloads_when_the_game_logs_change(tmp_path, monkeypatch):
     assert len(tn._share_data("2026-27")[0][7]) == 1
     f.write_text(_j.dumps({"data": [row, dict(row, Game_ID="g2", GAME_DATE="DEC 03, 2026")]}))
     os.utime(f, (f.stat().st_atime + 60, f.stat().st_mtime + 60))
+    assert len(tn._share_data("2026-27")[0][7]) == 1        # within SHARE_RECHECK_S: no glob, cached
+    monkeypatch.setattr(tn, "SHARE_RECHECK_S", 0)
     assert len(tn._share_data("2026-27")[0][7]) == 2
 
 

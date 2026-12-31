@@ -1496,13 +1496,22 @@ SHARE_GAMES = 15
 _SHARE_DATA = {}
 
 
+SHARE_RECHECK_S = 600
+
+
 def _share_data(season):
     """{pid: [(date, game_id, team, stats)]} and {(game_id, team): stats, ...} from the cached season game logs."""
     import glob as _g
+    import time as _t
     import prop_context as pc
+    # The glob over data_cache (100k+ files) took ~5 s a call and ran ~20 times a game (31 Dec: 106 s of a 150 s
+    # screen), so it is checked at most every SHARE_RECHECK_S; the app still reloads after a refresh.
+    if season in _SHARE_DATA and _t.time() - _SHARE_DATA[season][2] < SHARE_RECHECK_S:
+        return _SHARE_DATA[season][1]
     files = _g.glob(os.path.join(pc.ROOT, "data_cache", f"gamelog_*_{season}.json"))
     stamp = max((os.path.getmtime(f) for f in files), default=0)   # the app runs for days: reload after each refresh
     if season in _SHARE_DATA and _SHARE_DATA[season][0] == stamp:
+        _SHARE_DATA[season] = (stamp, _SHARE_DATA[season][1], _t.time())
         return _SHARE_DATA[season][1]
     players, team, meta = {}, {}, {}
     for f in files:
@@ -1529,7 +1538,7 @@ def _share_data(season):
             games.setdefault(t, []).append((d, v, team[(g, o)], g))
     for v in list(players.values()) + list(games.values()):
         v.sort(key=lambda z: z[0])
-    _SHARE_DATA[season] = (stamp, (players, team, games))
+    _SHARE_DATA[season] = (stamp, (players, team, games), __import__("time").time())
     return _SHARE_DATA[season][1]
 
 
