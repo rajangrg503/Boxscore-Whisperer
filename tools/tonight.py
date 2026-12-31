@@ -37,7 +37,11 @@ BAD_OPP = {"CHA": "-20.6%", "SAC": "-17.6%", "CHI": "-16.1%", "GSW": "-15.9%", "
 
 
 PRESSURE = {"LAL", "ATL", "TOR", "DET", "DAL", "BOS", "MIN", "GSW"}   # most turnovers forced (22 Dec test)
-BLOWOUT_OPP = {"BKN", "MIL"}                                          # karma's rule: no bets on their opponents
+BLOWOUT_OPP = {"MIL"}   # karma's rule: no bets on their opponents. Re-tested 1 Jan (rt/fav.py, backed overs 1.50-6.00,
+# 1 Nov-22 Dec): v MIL -24.0% (810; Nov -11%, Dec -21% for BKN+MIL together) v -4.4% for everyone else, so MIL stays;
+# v BKN -4.4% (707), no different from the league, so BKN came off (karma, 1 Jan: Acuff 30+ was skipped "v BKN"
+# with SAC 4-27 and BKN favoured). By expected margin (last-15 point differential, +/-1.25 home): favourites by 10+
+# -11.8% (332, all Nov), dogs by 6+ +2.5%: not steady enough for a spread rule yet.
 
 
 def rule_flags(x, big=False, new_team=False):

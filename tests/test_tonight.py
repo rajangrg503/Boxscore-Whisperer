@@ -446,7 +446,7 @@ def test_shooter_bet_checklist():
     assert tn.shooter_bet(dict(base, vol=1.05)) == (False, "volume not up")
     assert tn.shooter_bet(dict(base, threes={"th": 4, "price": 4.2, "hr_season": 0.12})) == (False, "hits 12% v 24% implied")
     assert tn.shooter_bet(dict(base, scorer=True))[1] == "scorer (not backtested)"
-    assert tn.shooter_bet(dict(base, opp="BKN")) == (False, "v BKN: blowout rule")
+    assert tn.shooter_bet(dict(base, opp="MIL")) == (False, "v MIL: blowout rule")
     assert tn.shooter_bet(dict(base, dtd=True)) == (False, "day-to-day: wait")
 
 
