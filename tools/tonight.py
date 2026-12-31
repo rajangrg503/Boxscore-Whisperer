@@ -1777,6 +1777,10 @@ def _table(title, headers, rows, right=(), details=None):
             print(_c("      " + d, DIM))
 
 
+# karma, 1 Jan: "our picks have messed up since couple of days with so much flagg and restrictions". Only rules with
+# steady backtests still block a pick: v MIL (-24%), v DEN 3.00+ rungs (-17%, both months), minutes limit after an
+# absence (karma's CJ rule). Every other flag (share stretch, threes line 3.5+, rebound CHECK, ...) is a note.
+HARD_SKIPS = ("blowout rule", "v DEN 3.00+", "minutes limit")
 _SHORT = (("minutes limit", "minutes limit"), ("blowout rule", "blowout rule"), ("v DEN 3.00+", "v DEN long rung"),
           ("main threes line 3.5+", "threes line 3.5+"), ("rebound CHECK", "rebound CHECK"),
           ("big's assists", "big's assists, no pressure D"))
@@ -1933,14 +1937,30 @@ def non_points_legs(legs, top=4):
             best[x["pid"]] = (e, x)
     return [x for _, x in sorted(best.values(), key=lambda t: -t[0])][:top]
 
+
+def backed_board(legs):
+    """Every builder-backed over at 1.50-6.00, one row per player and stat (his best-edge rung), best edge first.
+    karma, 1 Jan: show every backed pick, flags as notes, nothing hidden (only HARD_SKIPS still mark a skip)."""
+    best = {}
+    for x in legs:
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x.get("is_out")
+                or not (1.5 <= x["price"] <= 6.0)):
+            continue
+        k = (x["pid"], x["stat"])
+        e = x["read"] - 1 / x["price"]
+        if k not in best or e > best[k][0]:
+            best[k] = (e, x)
+    return [x for _, x in sorted(best.values(), key=lambda t: -t[0])]
+
 def verdict(flags, edge=None, job=False):
     """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
     fl = [f for f in flags if f]
-    skip = [f for f in fl if "skip" in f]
+    skip = [f for f in fl if "skip" in f and any(h in f for h in HARD_SKIPS)]
     if skip:
         why_ = next((short for key, short in _SHORT if key in skip[0]), skip[0].split(":")[0])
         return _c("✗ SKIP " + why_, RED)
-    tags = []
+    tags = [("⚠ " + next((short for key, short in _SHORT if key in f), f.split(":")[0]))
+            for f in fl if "skip" in f]          # every other old skip is a note now (karma, 1 Jan)
     if any(f in ("day-to-day", "DTD") for f in fl):
         tags.append("DTD")
     if not job and edge is not None and edge >= 0.25:
@@ -2156,7 +2176,7 @@ def main(argv=None):
                 extra.append("day-to-day")
             if av is None:
                 extra.append("new (under 5 games)")
-            if not any("skip" in f for f in extra if f):
+            if not any("skip" in f and any(h in f for h in HARD_SKIPS) for f in extra if f):
                 slate_straights.append(x)
             rows.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
                          f"{x['read_edge']:+.2f}", f"{se[0]:.1f}" if se else "--", verdict(extra, x["read_edge"]),
@@ -2192,6 +2212,23 @@ def main(argv=None):
                    [[label(x), f"{x['price']:.2f}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
                      f"{x['role_avg']:.1f} v {x['season_avg']:.1f}", x["role_note"]] for x in tk], right={1, 2, 3})
             slate_straights.extend(tk)
+        bb = backed_board(gl)
+        if bb:
+            rows_b = []
+            for x in bb:
+                notes = rule_flags(x, big=(x["stat"] == "AST" and kind(x["pid"]) == "big"),
+                                   new_team=moved.get(x["pid"]) == x.get("team"))
+                try:
+                    if minutes_limit(x["pid"], x.get("team"), date):
+                        notes.append(MIN_LIMIT_FLAG)
+                except Exception:                        # noqa: BLE001
+                    pass
+                if x.get("dtd"):
+                    notes.append("day-to-day")
+                rows_b.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{x['read'] - 1 / x['price']:+.2f}",
+                               verdict(notes, x["read"] - 1 / x["price"], job=True)])
+            _table(f"ALL BACKED  {len(bb)} picks · one per player-stat · best edge first · notes only (skips: v MIL, v DEN 3.00+, minutes limit)",
+                   ["Pick", "Price", "Read", "Edge", "Notes"], rows_b, right={1, 2, 3})
         jl = job_legs(date, gl, jobs, avgs_of)
         if jl:
             _table("JOB LEGS  whatever the price · paper test", ["Pick", "Price", "Read", "Chance", "Implied", "Now v season", "Verdict"],

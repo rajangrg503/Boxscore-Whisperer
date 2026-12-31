@@ -560,7 +560,8 @@ def test_share_flag_skips_a_rung_far_above_his_share(monkeypatch):
     monkeypatch.setattr(tn, "share_expected", lambda pid, stat, team, opp, date, outs=(): (5.0, 0.12, 42.0))
     x = {"pid": 1, "stat": "REB", "team": "CHI", "opp": "ATL", "th": 7.5}
     assert tn.share_flag(x, "2026-12-29").startswith("needs 1.60x his share")
-    assert "SKIP" in tn.verdict([tn.share_flag(x, "2026-12-29")], 0.15)
+    v = tn.verdict([tn.share_flag(x, "2026-12-29")], 0.15)
+    assert "SKIP" not in v and "⚠" in v           # a note since 1 Jan, not a skip
     assert tn.share_flag(dict(x, th=5.5), "2026-12-29") is None             # 6 / 5.0 = 1.2x: fine
     assert tn.share_flag(dict(x, stat="PTS", th=7.5), "2026-12-29") is None  # points allow up to 1.6x
     assert tn.share_flag(dict(x, stat="FG3M"), "2026-12-29") is None
@@ -698,3 +699,11 @@ def test_non_points_legs_best_backed_other_stats():
             {"pid": 4, "stat": "FG3M", "kind": "alt", "price": 1.5, "read": 0.9, "backed": "backed"}]
     out = tn.non_points_legs(legs)
     assert [(x["pid"], x["stat"]) for x in out] == [(2, "REB"), (3, "AST")]
+
+
+def test_only_hard_rules_still_skip():
+    assert "SKIP" in tn.verdict(["v MIL: blowout rule, skip"], 0.15)
+    assert "SKIP" in tn.verdict(["v DEN 3.00+ rung: -31%, skip"], 0.15)
+    assert "SKIP" in tn.verdict([tn.MIN_LIMIT_FLAG], 0.15)
+    v = tn.verdict(["main threes line 3.5+: -36%, skip", "rebound CHECK -23%: skip"], 0.15)
+    assert "SKIP" not in v and "threes line 3.5+" in v and "rebound CHECK" in v
