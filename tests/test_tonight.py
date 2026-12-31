@@ -703,7 +703,8 @@ def test_non_points_legs_best_backed_other_stats():
 
 def test_only_hard_rules_still_skip():
     assert "SKIP" in tn.verdict(["v MIL: blowout rule, skip"], 0.15)
-    assert "SKIP" in tn.verdict(["v DEN 3.00+ rung: -31%, skip"], 0.15)
+    v_den = tn.verdict(["v DEN 3.00+ rung: -31%, skip"], 0.15)
+    assert "SKIP" not in v_den and "v DEN long rung" in v_den
     assert "SKIP" in tn.verdict([tn.MIN_LIMIT_FLAG], 0.15)
     v = tn.verdict(["main threes line 3.5+: -36%, skip", "rebound CHECK -23%: skip"], 0.15)
     assert "SKIP" not in v and "threes line 3.5+" in v and "rebound CHECK" in v

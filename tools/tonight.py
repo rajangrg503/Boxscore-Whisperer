@@ -1778,10 +1778,12 @@ def _table(title, headers, rows, right=(), details=None):
 
 
 # karma, 1 Jan: "our picks have messed up since couple of days with so much flagg and restrictions". Only rules with
-# steady backtests still block a pick: v MIL (-24%), v DEN 3.00+ rungs (-17%, both months), minutes limit after an
-# absence (karma's CJ rule). Every other flag (share stretch, threes line 3.5+, rebound CHECK, ...) is a note.
-HARD_SKIPS = ("blowout rule", "v DEN 3.00+", "minutes limit")
-_SHORT = (("minutes limit", "minutes limit"), ("blowout rule", "blowout rule"), ("v DEN 3.00+", "v DEN long rung"),
+# steady backtests still block a pick: v MIL (-24%), minutes limit after an absence (karma's CJ rule). Every other
+# flag (v DEN 3.00+, share stretch, threes line 3.5+, rebound CHECK, ...) is a note.
+# karma, 1 Jan: v DEN 3.00+ (-17.4% v -8.5% overall) is an average, not a game-to-game rule (it skipped Gobert 16+ REB
+# @4.60, which hit): now a warning, and graded by stat to see whether it should narrow.
+HARD_SKIPS = ("blowout rule", "minutes limit")
+_SHORT = (("minutes limit", "minutes limit"), ("blowout rule", "blowout rule"), ("v DEN 3.00+", "v DEN long rung -17%"),
           ("main threes line 3.5+", "threes line 3.5+"), ("rebound CHECK", "rebound CHECK"),
           ("big's assists", "big's assists, no pressure D"))
 
@@ -2269,7 +2271,7 @@ def main(argv=None):
                     notes.append(cn + " (skip)")
                 rows_b.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{x['read'] - 1 / x['price']:+.2f}",
                                verdict(notes, x["read"] - 1 / x["price"], job=True)])
-            _table(f"ALL BACKED  {len(bb)} picks · one per player-stat · best edge first · notes only (skips: v MIL, v DEN 3.00+, minutes limit)",
+            _table(f"ALL BACKED  {len(bb)} picks · one per player-stat · best edge first · notes only (skips: v MIL, minutes limit)",
                    ["Pick", "Price", "Read", "Edge", "Notes"], rows_b, right={1, 2, 3})
         jl = job_legs(date, gl, jobs, avgs_of)
         if jl:
