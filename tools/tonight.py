@@ -1767,6 +1767,26 @@ _SHORT = (("minutes limit", "minutes limit"), ("blowout rule", "blowout rule"), 
           ("big's assists", "big's assists, no pressure D"))
 
 
+
+def straights_multi(picks, cap=4):
+    """karma, 31 Dec: 'i want a multi like that everytime' -- the night's clean straights (no skip flag) also go
+    on as one $2 multi, as Joe 20+ / Pritchard 20+ / Ace 20+ did on 30 Dec (59.33). One leg per player, the
+    best-chance legs first, at most `cap` legs (3-4 leg multis are the core). None if under 2 legs."""
+    seen, legs = set(), []
+    for x in sorted(picks, key=lambda x: -calibrated(x)):
+        if x["pid"] in seen:
+            continue
+        seen.add(x["pid"])
+        legs.append(x)
+    legs = legs[:cap]
+    if len(legs) < 2:
+        return None
+    price, chance = 1.0, 1.0
+    for x in legs:
+        price *= x["price"]
+        chance *= calibrated(x)
+    return {"legs": legs, "price": price, "chance": chance}
+
 def verdict(flags, edge=None, job=False):
     """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
     fl = [f for f in flags if f]
@@ -1928,6 +1948,7 @@ def main(argv=None):
                          _c("✓ BET " + r["bet_why"], GREEN) if r.get("bet") else _c("✗ " + r.get("bet_why", ""), DIM)])
         _table("SHOOTER-SCORERS  threes rung 3.00-6.00 +6% (Dec +26%) · 20+ -6% (Dec +9%) · 'scorer' not backtested",
                ["", "Player", "Team", "Game", "3PA L5 v season", "Vol", "Threes", "20+ points", "Type", "Bet?"], rows, right={5})
+    slate_straights = []
     for g in sorted(games, key=lambda g: (specials.get(g, ([], ""))[1] or "", g)):
         sp, start = specials.get(g, ([], None))
         if start and dt.datetime.fromisoformat(start) <= now:
@@ -1989,6 +2010,8 @@ def main(argv=None):
                 extra.append("day-to-day")
             if av is None:
                 extra.append("new (under 5 games)")
+            if not any("skip" in f for f in extra if f):
+                slate_straights.append(x)
             rows.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
                          f"{x['read_edge']:+.2f}", f"{se[0]:.1f}" if se else "--", verdict(extra, x["read_edge"]),
                          STAT_NOTE.get(x["stat"], "")])
@@ -2033,6 +2056,11 @@ def main(argv=None):
                 print(_c("   other SGM legs: " + "; ".join(f"{label(x)} @{x['price']}" for x in rest), DIM))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(_c(f"   DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single", DIM))
+    sm = straights_multi(slate_straights)
+    if sm:
+        _table(f"STRAIGHTS MULTI  every clean straight together · $2 · ~{sm['price']:.1f} · Chance {sm['chance']:.1%}"
+               f" (fair {1 / sm['price']:.1%})", ["Pick", "Price", "Chance"],
+               [[label(x), f"{x['price']:.2f}", f"{calibrated(x):.0%}"] for x in sm["legs"]], right={1, 2})
     if not a.game:
         try:
             log_jobs(date, job_rows(date, legs, night))

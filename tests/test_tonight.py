@@ -644,3 +644,13 @@ def test_key_out_flags_the_top_two_scorers_left(monkeypatch):
     assert tn.key_out_flag({"pid": 4, "team": "TOR", "stat": "REB"}, "2026-12-29") is None
     assert tn.key_out_flag({"pid": 6, "team": "TOR", "stat": "PTS"}, "2026-12-29") is None
     assert "⚡ 3+ regulars out" in tn.verdict([f], 0.15)
+
+
+def test_straights_multi_combines_the_clean_straights(monkeypatch):
+    monkeypatch.setattr(tn, "calibrated", lambda x: x["c"])
+    picks = [{"pid": 1, "price": 3.13, "c": 0.30}, {"pid": 2, "price": 3.45, "c": 0.28},
+             {"pid": 3, "price": 5.0, "c": 0.19}, {"pid": 1, "price": 4.0, "c": 0.2}]
+    m = tn.straights_multi(picks)
+    assert [x["pid"] for x in m["legs"]] == [1, 2, 3]
+    assert round(m["price"], 2) == 53.99 and round(m["chance"], 4) == round(0.30 * 0.28 * 0.19, 4)
+    assert tn.straights_multi(picks[:1]) is None
