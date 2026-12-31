@@ -1828,6 +1828,82 @@ def taken_over_legs(legs, date, avgs_of, role_of):
             best[k] = dict(x, role_avg=r, season_avg=v, role_note=note)
     return sorted(best.values(), key=lambda x: -(x["role_avg"] / x["season_avg"]))
 
+
+# Position matchup (TommyLocks' "cheat sheets", karma 31 Dec: "new information is always welcome").
+# claude/position-matchup-backtest-2026-12-31.md: five positions from the game read's roles; each team's stat allowed
+# per game to each position over its last 15 games, ranked 1-30. All overs: no edge (top-7 -6.3% v bottom-7 -6.7%).
+# Backed ASSISTS overs at 1.50-3.00 v a top-7 matchup: +24.2% (207) v -2.9% (667); Nov +34.6%, Dec +7.4%; every
+# position positive. Points/rebounds/threes: nothing steady. So only assists get the tag; multi legs, $2.
+POS_OF_ROLE = {"lead guard": "PG", "scoring guard": "SG", "guard": "SG", "shooting wing": "SF", "wing": "SF",
+               "rebounding wing": "PF", "point forward": "PF", "big": "C"}
+POS_TOP, POS_GAMES = 7, 15
+POS_LO, POS_HI = 1.5, 3.0
+_POS_RANKS = {}
+
+
+def position_ranks(date, stat="AST"):
+    """({(team, pos): rank 1-30, 1 = allows the most}, {pid: pos}) for `stat` before `date`."""
+    key = (date, stat)
+    if key in _POS_RANKS:
+        return _POS_RANKS[key]
+    import game_read as gr
+    import opp_allows as oa
+    import prop_context as pc
+    season = pc_season(date)
+    day = dt.date.fromisoformat(date)
+    logs = oa.logs(season)
+    pos = {}
+    allowed, dates = {}, {}
+    for pid, rows in logs.items():
+        try:
+            role = gr.player_role(pid, logs, season)
+        except Exception:                                # noqa: BLE001
+            role = None
+        p = POS_OF_ROLE.get(role)
+        if p:
+            pos[int(pid)] = p
+        for r in rows:
+            if not pc.nf(r.get("MIN")):
+                continue
+            d = pc._date(r)
+            if d >= day:
+                continue
+            opp = str(r.get("MATCHUP", "")).split()[-1]
+            dates.setdefault(opp, set()).add(d)
+            if p:
+                allowed[(opp, d, p)] = allowed.get((opp, d, p), 0.0) + pc.nf(r.get(stat))
+    ranks = {}
+    for p in ("PG", "SG", "SF", "PF", "C"):
+        per = {}
+        for t, ds in dates.items():
+            prev = sorted(ds)[-POS_GAMES:]
+            if len(prev) >= 8:
+                per[t] = sum(allowed.get((t, d, p), 0.0) for d in prev) / len(prev)
+        for i, t in enumerate(sorted(per, key=lambda t: -per[t])):
+            ranks[(t, p)] = i + 1
+    _POS_RANKS[key] = (ranks, pos)
+    return _POS_RANKS[key]
+
+
+def position_assist_legs(legs, date):
+    """Backed assists overs at 1.50-3.00 against a top-7 assists-to-his-position defence; lowest rung per player."""
+    best = {}
+    for x in legs:
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] != "AST" or x.get("is_out")
+                or not (POS_LO <= x["price"] <= POS_HI) or not x.get("opp")):
+            continue
+        try:
+            ranks, pos = position_ranks(date)
+        except Exception:                                # noqa: BLE001
+            return []
+        p = pos.get(int(x["pid"]))
+        rk = ranks.get((x["opp"], p)) if p else None
+        if not rk or rk > POS_TOP:
+            continue
+        if x["pid"] not in best or x["th"] < best[x["pid"]]["th"]:
+            best[x["pid"]] = dict(x, pos=p, pos_rank=rk)
+    return sorted(best.values(), key=lambda x: x["pos_rank"])
+
 def verdict(flags, edge=None, job=False):
     """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
     fl = [f for f in flags if f]
@@ -2096,6 +2172,13 @@ def main(argv=None):
         if rl:
             _table("REBOUNDER LEGS  multi/SGM · +10% in the backtest", ["Pick", "Price", "Read", "Implied"],
                    [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{1 / x['price']:.0%}"] for x in rl], right={1, 2, 3})
+        pa = position_assist_legs(gl, date)
+        if pa:
+            _table("POSITION MATCHUP ASSISTS  backed 1.50-3.00 · defence top-7 at assists to his position · multi legs $2 · +24% Nov-Dec",
+                   ["Pick", "Price", "Chance", "Implied", "Matchup"],
+                   [[label(x), f"{x['price']:.2f}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
+                     f"{x['opp']} {x['pos_rank']}{'st' if x['pos_rank'] == 1 else 'nd' if x['pos_rank'] == 2 else 'rd' if x['pos_rank'] == 3 else 'th'} most AST to {x['pos']}"]
+                    for x in pa], right={1, 2, 3})
         pm = playmaker_legs(gl, jm)
         if pm:
             _table("CREATOR ASSISTS  multi/SGM · +11% in the backtest", ["Pick", "Price", "Read", "Implied", "Avg AST"],

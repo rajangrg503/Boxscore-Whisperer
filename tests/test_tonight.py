@@ -672,3 +672,17 @@ def test_taken_over_legs_keeps_role_up_points_assists_threes():
     out = tn.taken_over_legs(legs, "2026-12-30", lambda p: seas[p],
                              lambda p, t: (role[p], "without X (5 games)" if p != 5 else ""))
     assert [(x["pid"], x["th"]) for x in out] == [(1, 6)]   # 2 not up 20%, 3 rebounds, 4 price, 5 nobody out
+
+
+def test_position_assist_legs_keep_backed_assists_v_top7_defences(monkeypatch):
+    ranks = {("MIA", "PG"): 3, ("MIA", "C"): 15, ("BOS", "PG"): 6}
+    monkeypatch.setattr(tn, "position_ranks", lambda date, stat="AST": (ranks, {1: "PG", 2: "C", 3: "PG", 4: "PG"}))
+    legs = [
+        {"pid": 1, "stat": "AST", "kind": "alt", "th": 6, "price": 2.2, "backed": "backed", "opp": "MIA"},
+        {"pid": 1, "stat": "AST", "kind": "alt", "th": 8, "price": 2.9, "backed": "backed", "opp": "MIA"},
+        {"pid": 2, "stat": "AST", "kind": "alt", "th": 4, "price": 2.0, "backed": "backed", "opp": "MIA"},   # rank 15
+        {"pid": 3, "stat": "AST", "kind": "alt", "th": 6, "price": 3.5, "backed": "backed", "opp": "BOS"},   # price
+        {"pid": 4, "stat": "AST", "kind": "alt", "th": 6, "price": 2.0, "backed": "not backed", "opp": "BOS"},
+    ]
+    out = tn.position_assist_legs(legs, "2026-12-31")
+    assert [(x["pid"], x["th"], x["pos_rank"]) for x in out] == [(1, 6, 3)]
