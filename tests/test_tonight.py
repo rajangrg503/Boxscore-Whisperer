@@ -677,6 +677,7 @@ def test_taken_over_legs_keeps_role_up_points_assists_threes():
 def test_position_assist_legs_keep_backed_assists_v_top7_defences(monkeypatch):
     ranks = {("MIA", "PG"): 3, ("MIA", "C"): 15, ("BOS", "PG"): 6}
     monkeypatch.setattr(tn, "position_ranks", lambda date, stat="AST": (ranks, {1: "PG", 2: "C", 3: "PG", 4: "PG"}))
+    monkeypatch.setattr(tn, "minutes_limit", lambda pid, team, date: False)
     legs = [
         {"pid": 1, "stat": "AST", "kind": "alt", "th": 6, "price": 2.2, "backed": "backed", "opp": "MIA"},
         {"pid": 1, "stat": "AST", "kind": "alt", "th": 8, "price": 2.9, "backed": "backed", "opp": "MIA"},

@@ -1900,6 +1900,11 @@ def position_assist_legs(legs, date):
         rk = ranks.get((x["opp"], p)) if p else None
         if not rk or rk > POS_TOP:
             continue
+        try:                                            # karma, 31 Dec: CJ McCollum, 18 min in his first game back
+            if minutes_limit(x["pid"], x.get("team"), date):
+                continue
+        except Exception:                               # noqa: BLE001
+            pass
         if x["pid"] not in best or x["th"] < best[x["pid"]]["th"]:
             best[x["pid"]] = dict(x, pos=p, pos_rank=rk)
     return sorted(best.values(), key=lambda x: x["pos_rank"])
