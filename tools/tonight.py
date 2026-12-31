@@ -1787,6 +1787,38 @@ def straights_multi(picks, cap=4):
         chance *= calibrated(x)
     return {"legs": legs, "price": price, "chance": chance}
 
+
+TAKEN_RATIO = 1.2                                     # his current-role average v his season, in that stat
+TAKEN_VOL = {"PTS": 10, "AST": 3, "FG3M": 1.5}       # volume in the current role (rebounds left out: -39%, 96)
+TAKEN_LO, TAKEN_HI = 2.5, 4.0
+
+
+def taken_over_legs(legs, date, avgs_of, role_of):
+    """karma, 31 Dec: "those are the jobs too" -- Sheppard's assists, Smart's points, Mykhailiuk's threes with
+    teammates out weren't top-2/top-3 jobs, so the screen dropped them. A taken-over job: a backed over at
+    2.50-4.00 in points, assists or threes where a key teammate is out tonight and his average in that stat in
+    games without him (role_avgs) is 1.2x+ his season, at volume. Lowest such rung per player and stat.
+    Backtest 1 Nov-22 Dec (rt/roleup.py, claude/results-2026-12-31.md): +22.0% (143) v -5.7% (1,180) for the
+    other backed overs at the same prices; lowest rung per player-stat-night +24.7% (140); points +18%, assists
+    +43%, threes +6%; 2+ out +36%, 1 out +11%. Nov -13.7% (41), Dec +36.4% (102): not steady by month, $2.
+    Rebounds the same way lost 39% (96); prices 4.00-6.00 lost 14% (233)."""
+    best = {}
+    for x in legs:
+        if (x.get("backed") != "backed" or x["kind"] not in ("alt", "over") or x["stat"] not in TAKEN_VOL
+                or x.get("is_out") or not (TAKEN_LO <= x["price"] <= TAKEN_HI)):
+            continue
+        role, note = role_of(x["pid"], x.get("team"))
+        seas = avgs_of(x["pid"])
+        if not note or not role or not seas or not seas.get(x["stat"]):
+            continue
+        r, v = role.get(x["stat"], 0), seas[x["stat"]]
+        if r < TAKEN_VOL[x["stat"]] or r < TAKEN_RATIO * v:
+            continue
+        k = (x["pid"], x["stat"])
+        if k not in best or x["th"] < best[k]["th"]:
+            best[k] = dict(x, role_avg=r, season_avg=v, role_note=note)
+    return sorted(best.values(), key=lambda x: -(x["role_avg"] / x["season_avg"]))
+
 def verdict(flags, edge=None, job=False):
     """One coloured verdict from a pick's flags: red SKIP (with the reason), yellow thin / price short, green ok."""
     fl = [f for f in flags if f]
@@ -2022,6 +2054,23 @@ def main(argv=None):
                    rows, right={1, 2, 3, 4, 5, 6}, details=details if show else None)
         else:
             print(_c("\n  STRAIGHTS  none", DIM))
+        _roles = {}
+
+        def role_of(pid, team):
+            if pid not in _roles:
+                try:
+                    _roles[pid] = role_avgs(pid, date, pc_season(date), _outs(gl, team))
+                except Exception:                        # noqa: BLE001
+                    _roles[pid] = (None, "")
+            return _roles[pid]
+        tk = [x for x in taken_over_legs(gl, date, avgs_of, role_of)
+              if not any(y["pid"] == x["pid"] and y["stat"] == x["stat"] for y in st or [])]
+        if tk:
+            _table("TAKEN-OVER JOBS  teammate out · his number up 20%+ · backed 2.50-4.00 · $2 · +22% Nov-Dec (Nov -14%)",
+                   ["Pick", "Price", "Chance", "Implied", "Now v season", "Without"],
+                   [[label(x), f"{x['price']:.2f}", f"{calibrated(x):.0%}", f"{1 / x['price']:.0%}",
+                     f"{x['role_avg']:.1f} v {x['season_avg']:.1f}", x["role_note"]] for x in tk], right={1, 2, 3})
+            slate_straights.extend(tk)
         jl = job_legs(date, gl, jobs, avgs_of)
         if jl:
             _table("JOB LEGS  whatever the price · paper test", ["Pick", "Price", "Read", "Chance", "Implied", "Now v season", "Verdict"],

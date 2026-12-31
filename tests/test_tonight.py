@@ -654,3 +654,19 @@ def test_straights_multi_combines_the_clean_straights(monkeypatch):
     assert [x["pid"] for x in m["legs"]] == [1, 2, 3]
     assert round(m["price"], 2) == 53.99 and round(m["chance"], 4) == round(0.30 * 0.28 * 0.19, 4)
     assert tn.straights_multi(picks[:1]) is None
+
+
+def test_taken_over_legs_keeps_role_up_points_assists_threes():
+    legs = [
+        {"pid": 1, "stat": "AST", "kind": "alt", "th": 6, "price": 3.5, "backed": "backed", "team": "HOU"},
+        {"pid": 1, "stat": "AST", "kind": "alt", "th": 8, "price": 3.9, "backed": "backed", "team": "HOU"},
+        {"pid": 2, "stat": "PTS", "kind": "alt", "th": 15, "price": 3.0, "backed": "backed", "team": "HOU"},
+        {"pid": 3, "stat": "REB", "kind": "alt", "th": 8, "price": 3.0, "backed": "backed", "team": "HOU"},
+        {"pid": 4, "stat": "PTS", "kind": "alt", "th": 25, "price": 5.0, "backed": "backed", "team": "HOU"},
+        {"pid": 5, "stat": "FG3M", "kind": "alt", "th": 3, "price": 3.2, "backed": "backed", "team": "UTA"},
+    ]
+    seas = {1: {"AST": 3.5}, 2: {"PTS": 12.0}, 3: {"REB": 5.0}, 4: {"PTS": 15.0}, 5: {"FG3M": 1.5}}
+    role = {1: {"AST": 5.0}, 2: {"PTS": 12.5}, 3: {"REB": 8.0}, 4: {"PTS": 20.0}, 5: {"FG3M": 2.2}}
+    out = tn.taken_over_legs(legs, "2026-12-30", lambda p: seas[p],
+                             lambda p, t: (role[p], "without X (5 games)" if p != 5 else ""))
+    assert [(x["pid"], x["th"]) for x in out] == [(1, 6)]   # 2 not up 20%, 3 rebounds, 4 price, 5 nobody out
