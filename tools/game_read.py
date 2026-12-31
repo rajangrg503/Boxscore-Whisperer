@@ -144,11 +144,19 @@ def player_type(pid):
 ROLE_GROUP = {"lead guard": "guard", "scoring guard": "guard", "guard": "guard", "point forward": "wing",
               "rebounding wing": "wing", "shooting wing": "wing", "wing": "wing", "big": "big"}
 _ROLES = {}
+# Hand corrections where height or listing makes the wrong group (add one only with a reason).
+ROLE_OVERRIDES = {
+    1631095: "shooting wing",   # Jabari Smith Jr.: 6-11 so "big" by height; a pick-and-pop scorer who shoots 3s
+                                # (karma, 31 Dec: "I don't think Jabari is a big"; 30 Dec the read used GSW v bigs
+                                # 0.96x and expected 19.5, he scored 26)
+}
 
 
 def player_role(pid, logs=None, season=None):
     """lead guard / scoring guard / guard / point forward / rebounding wing / shooting wing / wing / big, or None
     with under 6 games of 10+ minutes this season."""
+    if int(pid) in ROLE_OVERRIDES:
+        return ROLE_OVERRIDES[int(pid)]
     key = (int(pid), season)
     if key in _ROLES:
         return _ROLES[key]

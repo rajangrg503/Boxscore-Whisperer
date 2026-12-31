@@ -96,6 +96,8 @@ ROLE_OVERRIDES = {
     201142: "wing",    # Kevin Durant: archetype "big"; plays the wing
     1642273: "wing",   # Kyshawn George: archetype "guard"; 6'8" wing ("IND isn't a hard matchup for him")
     1641710: "guard",  # Anthony Black: archetype "wing"; starts at point guard for ORL
+    1631095: "wing",   # Jabari Smith Jr.: archetype "big" (6'11"); a pick-and-pop scorer who shoots 3s (karma, 31 Dec:
+                       # "I don't think Jabari is a big"; 30 Dec v GSW: read used "GSW allow bigs 0.96x", he scored 26)
 }
 
 
