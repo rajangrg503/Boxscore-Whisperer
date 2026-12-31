@@ -625,3 +625,22 @@ def test_role_may_end_when_the_absent_regular_is_back(monkeypatch):
     assert f and f.startswith("role may end: Naz Reid back?") and "30 min without him, 15 with" in f
     assert tn.role_may_end(7, "CHA", "2026-12-29", outs={9}) is None        # still out tonight: the role holds
     assert "⚠ role may end" in tn.verdict([f], 0.15) and "SKIP" not in tn.verdict([f], 0.15)
+
+
+def test_key_out_flags_the_top_two_scorers_left(monkeypatch):
+    d = dt.date
+    gids = [f"g{i}" for i in range(1, 13)]
+    days = {g: d(2026, 12, i) for i, g in enumerate(gids, 1)}
+    def rows(pts, mins=30):
+        return [(days[g], g, "TOR", {"REB": 5, "AST": 3, "PTS": pts, "MIN": mins}) for g in gids]
+    players = {1: rows(25), 2: rows(22), 3: rows(18), 4: rows(15), 5: rows(12), 6: rows(8, 20)}
+    games = {"TOR": [(days[g], {}, {}, g) for g in gids]}
+    monkeypatch.setattr(tn, "_share_data", lambda season: (players, {}, games))
+    monkeypatch.setattr(tn, "_KEY_OUT", {})
+    monkeypatch.setattr(tn, "_outs", lambda gl, team: {1, 2, 3})
+    assert tn.key_out("TOR", "2026-12-29", {1, 2, 3}) == (3, {4, 5})
+    f = tn.key_out_flag({"pid": 4, "team": "TOR", "stat": "PTS"}, "2026-12-29")
+    assert f and f.startswith("⚡ 3 regulars out")
+    assert tn.key_out_flag({"pid": 4, "team": "TOR", "stat": "REB"}, "2026-12-29") is None
+    assert tn.key_out_flag({"pid": 6, "team": "TOR", "stat": "PTS"}, "2026-12-29") is None
+    assert "⚡ 3+ regulars out" in tn.verdict([f], 0.15)

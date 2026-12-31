@@ -1178,6 +1178,9 @@ def job_legs(date, gl, jobs, avgs_of):
                 re_ = role_may_end(pid, x.get("team"), date, _outs(gl, x.get("team")))
                 if re_:
                     flags.append(re_)
+                ko = key_out_flag(x, date, gl)
+                if ko:
+                    flags.append(ko)
                 rows.append({"kind": "job leg", "game": x["game"], "player": x["player"], "pid": pid, "stat": st,
                              "team": x.get("team"), "opp": x.get("opp"), "role_a": role_a,
                              "pick": label(x), "th": x["th"], "leg_kind": x["kind"], "price": x["price"],
@@ -1247,6 +1250,9 @@ def job_rows(date, legs, night):
             re_ = role_may_end(x["pid"], x.get("team"), date, _outs(gl, x.get("team")))
             if re_:
                 flags.append(re_)
+            ko = key_out_flag(x, date, gl)
+            if ko:
+                flags.append(ko)
             if x["read_edge"] >= 0.25:
                 flags.append("CHECK")
             if round(x["read_edge"], 2) < 0.10:
@@ -1650,6 +1656,62 @@ def _mate_name(pid):
         return str(pid)
 
 
+# --- Three regulars out (karma, 31 Dec: Toronto without Kawhi, Barnes and Quickley; Barrett 35 v a 24.5 line) -------
+# Regular = 24+ min a game and played half of the team's last 15. Backtest 1 Nov-22 Dec (actual absences): with 3+
+# regulars out, overs at 1.50-3.00 on points +23% (193), PR +16% (225), PA +35% (171); the remaining top-2 scorers'
+# main points/PR/PA lines landed 65 of 92 (+34%, 31 player-nights, 13 dates); Nov +21%, Dec +49%. With 2 out: -7.5%.
+# Small sample: an info tag (not a skip, not a stake rule), paper-tracked.
+KEY_OUT_MIN = 24
+KEY_OUT_STATS = ("PTS", "PR", "PA")
+_KEY_OUT = {}
+
+
+def key_out(team, date, outs=()):
+    """(regulars out tonight, top-2 remaining scorers' pids) for a team, from tonight's out list."""
+    k = (team, date, frozenset(outs or ()))
+    if k in _KEY_OUT:
+        return _KEY_OUT[k]
+    _KEY_OUT[k] = (0, set())
+    try:
+        players, totals, games = _share_data(pc_season(date))
+    except Exception:                                    # noqa: BLE001
+        return _KEY_OUT[k]
+    day = dt.date.fromisoformat(date)
+    prev = [g[3] for g in games.get(team, []) if g[0] < day and len(g) > 3][-15:]
+    if len(prev) < 8:
+        return _KEY_OUT[k]
+    prev_set = set(prev)
+    tot = {}
+    for pid_, rows in players.items():
+        for r in rows:
+            if r[2] == team and r[1] in prev_set:
+                t_ = tot.setdefault(pid_, [0, 0.0, 0.0])
+                t_[0] += 1
+                t_[1] += r[3].get("MIN", 0)
+                t_[2] += r[3].get("PTS", 0)
+    regs = {p_ for p_, (n, m, _) in tot.items() if n >= 0.5 * len(prev) and m / n >= KEY_OUT_MIN}
+    out = regs & set(outs or ())
+    try:                                                 # traded away (AD from WAS, 29 Dec): not on the team tonight
+        import prop_context as pc
+        moved = {int(m["pid"]) for m in json.load(open(os.path.join(pc.ROOT, "data", "roster_moves.json"))).get("moves", [])
+                 if m.get("from") == team and str(m.get("date", "9999")) <= date}
+    except (OSError, ValueError, KeyError, TypeError):
+        moved = set()
+    left = sorted((p_ for p_ in tot if p_ not in set(outs or ()) | moved), key=lambda p_: -tot[p_][2] / tot[p_][0])
+    _KEY_OUT[k] = (len(out), set(left[:2]))
+    return _KEY_OUT[k]
+
+
+def key_out_flag(x, date, gl=None):
+    """'3 regulars out: top-2 scorer left' on points / PR / PA legs of the remaining top-2 scorers."""
+    if x["stat"] not in KEY_OUT_STATS:
+        return None
+    n, top = key_out(x.get("team"), date, _outs(gl, x.get("team")))
+    if n >= 3 and x["pid"] in top:
+        return f"⚡ {n} regulars out: top-2 scorer left (main points/PR/PA lines +34% in the backtest, 31 player-nights)"
+    return None
+
+
 # --- Calibrated chance (claude/read-calibration-2026-12-30.md) ----------------------------------------------------
 # 182,592 legs, 1 Nov-22 Dec: on legs the read backs, it says 64% and they land 51% (market 53%); best predictor is
 # about 10% read + 90% the market's fair chance. Shown next to the read so the screen stops flattering picks.
@@ -1725,6 +1787,8 @@ def verdict(flags, edge=None, job=False):
         tags.append("paper")
     if any(f.startswith("role may end") for f in fl):
         tags.append("⚠ role may end")
+    if any(f.startswith("⚡") for f in fl):
+        tags.append("⚡ 3+ regulars out")
     if any("new team" in f for f in fl):
         tags.append("new team $1-2")
     if any(f.startswith("new (") for f in fl):
@@ -1917,6 +1981,9 @@ def main(argv=None):
             re_ = role_may_end(x["pid"], x.get("team"), date, _outs(gl, x.get("team")))
             if re_:
                 extra.append(re_)
+            ko = key_out_flag(x, date, gl)
+            if ko:
+                extra.append(ko)
             se = share_expected(x["pid"], x["stat"], x.get("team"), x.get("opp"), date, outs=_outs(gl, x.get("team")))
             if x.get("dtd"):
                 extra.append("day-to-day")
