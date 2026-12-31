@@ -224,6 +224,20 @@ def market_label(x):
     return f"{x['stat']} {what}  @{x['price']:.2f}"
 
 
+_CAL_CACHE = {}
+
+
+def chance(read, price, stat):
+    """Calibrated chance (claude/read-calibration-2026-12-30.md): 0.1 x read + 0.9 x Sportsbet's fair chance. The raw
+    'Read says' runs ~12 points high on picks it backs; this is the number to compare with the price."""
+    if not price:
+        return "--"
+    if "cal" not in _CAL_CACHE:
+        _CAL_CACHE["cal"] = pb.load_cal()
+    fair = pb.fair_prob(price, pb.STAT_CLASS.get(stat, "C"), _CAL_CACHE["cal"])
+    return pct(fair if read is None else 0.1 * read + 0.9 * fair)
+
+
 def pct(v):
     return "--" if v is None else f"{100 * v:.0f}%"
 
@@ -529,7 +543,8 @@ def sgm_block(sg):
         return
     st.dataframe(
         [{"Leg": ("⚓ " if i == 0 else "") + f"{x['player']} {int(round(x['th']))}+ {STAT_WORD[x['stat']]}",
-          "Read says": pct(x["read"]), "Sportsbet": f"{x['price']:.2f}", "Backed?": backed_text(x.get("read_edge"))}
+          "Read says": pct(x["read"]), "Chance (calibrated)": chance(x["read"], x["price"], x["stat"]),
+          "Sportsbet": f"{x['price']:.2f}", "Backed?": backed_text(x.get("read_edge"))}
          for i, x in enumerate(sg["legs"])], hide_index=True, width="stretch")
     if sg.get("complete", True):
         st.caption(f"Product of prices {sg['price']:.1f} · read says all land {100 * sg['read']:.0f}%")
@@ -580,7 +595,8 @@ def read_table(picks, outs=None):
         [{"Backed?": backed_text(k.get("edge")) + ("  ⚠️ role-player long shot (5 of 89 landed)" if role_longshot(k) else ""),
           "Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (day-to-day)" if k.get("dtd") else "")
                   + ("  (already bet on him)" if k.get("pid") in BET_PIDS else ""),
-          "Read says": pct(k["share"]), "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],
+          "Read says": pct(k["share"]), "Chance (calibrated)": chance(k["share"], k.get("price"), k["stat"]),
+          "Read adds": f"{100 * k.get('lift', 0):+.0f}% chance", "Expects": k["expected"],
           "Range (low · mid · high)": range_text(k.get("range")),
           "One rung below": below_text(k.get("below")),
           "This season": k.get("season", "--"), "v them": k.get("v_opp", "--"),
@@ -621,6 +637,7 @@ if not NO_PRICES:
                 [{"Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (more)" if k.get("more") else ""),
                   "Game": k["game"],
                   "Price": f"{k['price']:.2f}", "Price implies": pct(1 / k["price"]), "Read says": pct(k["share"]),
+                  "Chance (calibrated)": chance(k["share"], k["price"], k["stat"]),
                   "Read v price": f"{100 * k['edge']:+.0f}% chance",
                   "Range (low · mid · high)": range_text(k.get("range")), "This season": k.get("season", "--"),
                   "Stake": k["stake"], "Check": "  ·  ".join(k["check"]) or "lineup 20 min before tip",
@@ -752,6 +769,8 @@ with read_tab:
                   "Minutes (usual)": f"{mins[x['pid']][0]:.0f} ({mins[x['pid']][1]:.0f})"} for x in mup],
                 hide_index=True, width="stretch")
         st.subheader("Biggest advantages")
+        st.caption("**Read says runs ~12 points high on backed picks (calibration check, 30 Dec): compare 'Chance "
+                   "(calibrated)' with the price instead.**")
         st.caption("Upside picks: the highest rung he reaches in 25-60% of his games as read. Ordered by 'Read adds': "
                    "how much the read raises his chance at that number over his plain season. Only stats he "
                    "produces in volume (10+ points, 4+ rebounds, 3+ assists, 1.5+ threes). 'Team out' is how many of "
@@ -796,7 +815,8 @@ with read_tab:
                 [{"Backed?": backed_text(k["edge"]),
                   "Pick": ("★ " if k["karma"] else "") + f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}"
                           + ("  (day-to-day)" if k.get("dtd") else ""),
-                  "Last 10": k["last10"], "Read says": pct(k["share"]), "Sportsbet": f"{k['price']:.2f}",
+                  "Last 10": k["last10"], "Read says": pct(k["share"]),
+                  "Chance (calibrated)": chance(k["share"], k["price"], k["stat"]), "Sportsbet": f"{k['price']:.2f}",
                   "Read v price": f"{100 * k['edge']:+.0f}% chance"} for k in steady[:12]],
                 hide_index=True, width="stretch")
         else:
@@ -812,6 +832,7 @@ with read_tab:
                   "Pick": f"{k['player']} {k['rung']}+ {STAT_WORD[k['stat']]}" + ("  (day-to-day)" if k.get("dtd") else ""),
                   "v them": k["v"], "His games v them": ", ".join(f"{v:g}" for v in k["v_vals"]),
                   "Last 10 at it": k["last10"], "Read says": pct(k["read"]),
+                  "Chance (calibrated)": chance(k["read"], k.get("price"), k["stat"]),
                   "Sportsbet": f"{k['price']:.2f}" if k.get("price") else "--"} for k in vthem[:20]],
                 hide_index=True, width="stretch")
         else:
