@@ -1789,6 +1789,27 @@ _SHORT = (("minutes limit", "minutes limit"), ("blowout rule", "blowout rule"), 
 
 
 
+def round_robin(prices, stake=1.0):
+    """karma, 1 Jan: the straights multi as a round robin (doubles, trebles, ...: every combo of 2+ legs, $stake
+    each). Longer legs (~3.00) make the doubles worth ~9-11, so 2 of 3 landing still pays ~3x the doubles' stake.
+    Returns {"bets": [(size, price)], "stake": total, "if_all": return, "if_one_misses": (low, high) return}."""
+    from itertools import combinations
+    n = len(prices)
+    if n < 2:
+        return None
+    def prod(xs):
+        out = 1.0
+        for x in xs:
+            out *= x
+        return out
+    bets = [(k, prod(c)) for k in range(2, n + 1) for c in combinations(prices, k)]
+    miss = [sum(stake * prod(c) for k in range(2, n) for c in combinations([q for j, q in enumerate(prices) if j != i], k))
+            for i in range(n)]
+    return {"bets": bets, "stake": stake * len(bets), "if_all": sum(stake * b for _, b in bets),
+            "if_one_misses": (min(miss), max(miss)), "doubles_stake": stake * n * (n - 1) / 2,
+            "doubles_all": sum(stake * b for k, b in bets if k == 2)}
+
+
 def straights_multi(picks, cap=4):
     """karma, 31 Dec: 'i want a multi like that everytime' -- the night's clean straights (no skip flag) also go
     on as one $2 multi, as Joe 20+ / Pritchard 20+ / Ace 20+ did on 30 Dec (59.33). One leg per player, the
@@ -2319,6 +2340,12 @@ def main(argv=None):
         _table(f"STRAIGHTS MULTI  every clean straight together · $2 · ~{sm['price']:.1f} · Chance {sm['chance']:.1%}"
                f" (fair {1 / sm['price']:.1%})", ["Pick", "Price", "Chance"],
                [[label(x), f"{x['price']:.2f}", f"{calibrated(x):.0%}"] for x in sm["legs"]], right={1, 2})
+        rr = round_robin([x["price"] for x in sm["legs"]])
+        if rr:
+            lo, hi = rr["if_one_misses"]
+            print(_c(f"   ROUND ROBIN $1 a combo: {len(rr['bets'])} bets ${rr['stake']:.0f} · all land ${rr['if_all']:.2f}"
+                     f" · one misses ${lo:.2f}-{hi:.2f}  |  doubles only ${rr['doubles_stake']:.0f}: all land"
+                     f" ${rr['doubles_all']:.2f}", DIM))
     if not a.game:
         try:
             log_jobs(date, job_rows(date, legs, night))

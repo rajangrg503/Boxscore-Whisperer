@@ -724,3 +724,12 @@ def test_combo_note_follows_role(monkeypatch):
     assert tn.combo_note({"pid": 1, "stat": "PRA"}, "2026-12-31") is None
     v = tn.verdict(["scoring guard → PA, not PR (skip)"], 0.15, job=True)
     assert "SKIP" not in v and "PA, not PR" in v
+
+
+def test_round_robin_three_legs():
+    rr = tn.round_robin([3.5, 3.1, 2.91])
+    assert len(rr["bets"]) == 4 and rr["stake"] == 4 and rr["doubles_stake"] == 3
+    assert abs(rr["if_all"] - (3.5 * 3.1 + 3.5 * 2.91 + 3.1 * 2.91 + 3.5 * 3.1 * 2.91)) < 1e-9
+    lo, hi = rr["if_one_misses"]
+    assert abs(lo - 3.1 * 2.91) < 1e-9 and abs(hi - 3.5 * 3.1) < 1e-9
+    assert tn.round_robin([2.0]) is None
