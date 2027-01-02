@@ -733,3 +733,12 @@ def test_round_robin_three_legs():
     lo, hi = rr["if_one_misses"]
     assert abs(lo - 3.1 * 2.91) < 1e-9 and abs(hi - 3.5 * 3.1) < 1e-9
     assert tn.round_robin([2.0]) is None
+
+
+def test_main_line_straights_one_per_player_best_edge():
+    mk = lambda pid, stat, price, read: {"pid": pid, "stat": stat, "price": price, "read": read, "kind": "over", "backed": "backed"}
+    a, b, c, d = mk(1, "PA", 1.9, 0.78), mk(1, "PTS", 1.9, 0.70), mk(2, "RA", 2.0, 0.72), mk(3, "PR", 2.5, 0.9)
+    assert tn.is_main_line_straight(a) and not tn.is_main_line_straight(d)
+    assert not tn.is_main_line_straight(mk(4, "PA", 1.9, 0.6))          # edge under +0.20
+    out = tn.main_line_straights([b, a, c])
+    assert [(x["pid"], x["stat"]) for x in out] == [(1, "PA"), (2, "RA")]

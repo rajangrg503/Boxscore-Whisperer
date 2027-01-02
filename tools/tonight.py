@@ -1961,6 +1961,27 @@ def non_points_legs(legs, top=4):
     return [x for _, x in sorted(best.values(), key=lambda t: -t[0])][:top]
 
 
+# karma, 2 Jan: "we used to put 8-10 straights a day" and "the builder had lots of pick that hit". Backed main-line
+# overs (1.70-2.20) by read edge, December (margin_rows): +0.10 51.8% -1.5% (2,020); +0.15 56.4% +7.3% (931);
+# +0.20 57.9% +10.8% (366). Nov posted straights (main lines, ~1.90): 39-29. So a daily card of the best ~10.
+MAIN_LO, MAIN_HI, MAIN_EDGE, MAIN_CAP = 1.70, 2.20, 0.20, 10
+
+
+def is_main_line_straight(x):
+    return (x.get("backed") == "backed" and x["kind"] in ("alt", "over") and not x.get("is_out")
+            and MAIN_LO <= x["price"] <= MAIN_HI and x["read"] - 1 / x["price"] >= MAIN_EDGE)
+
+
+def main_line_straights(cands, cap=MAIN_CAP):
+    """Best-edge main-line straight per player, best first, up to cap."""
+    best = {}
+    for x in cands:
+        e = x["read"] - 1 / x["price"]
+        if x["pid"] not in best or e > best[x["pid"]][0]:
+            best[x["pid"]] = (e, x)
+    return [x for _, x in sorted(best.values(), key=lambda t: -t[0])][:cap]
+
+
 def backed_board(legs):
     """Every builder-backed over at 1.50-6.00, one row per player and stat (his best-edge rung), best edge first.
     karma, 1 Jan: show every backed pick, flags as notes, nothing hidden (only HARD_SKIPS still mark a skip)."""
@@ -2177,6 +2198,7 @@ def main(argv=None):
         _table("SHOOTER-SCORERS  threes rung 3.00-6.00 +6% (Dec +26%) · 20+ -6% (Dec +9%) · 'scorer' not backtested",
                ["", "Player", "Team", "Game", "3PA L5 v season", "Vol", "Threes", "20+ points", "Type", "Bet?"], rows, right={5})
     slate_straights = []
+    slate_main = []
     for g in sorted(games, key=lambda g: (specials.get(g, ([], ""))[1] or "", g)):
         sp, start = specials.get(g, ([], None))
         if start and dt.datetime.fromisoformat(start) <= now:
@@ -2290,8 +2312,10 @@ def main(argv=None):
                 cn = combo_note(x, date)
                 if cn:
                     notes.append(cn + " (skip)")
-                rows_b.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{x['read'] - 1 / x['price']:+.2f}",
-                               verdict(notes, x["read"] - 1 / x["price"], job=True)])
+                vb = verdict(notes, x["read"] - 1 / x["price"], job=True)
+                rows_b.append([label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{x['read'] - 1 / x['price']:+.2f}", vb])
+                if is_main_line_straight(x) and "SKIP" not in vb and not cn:
+                    slate_main.append(dict(x, _note=", ".join(n.split(":")[0] for n in notes if n) or "ok"))
             _table(f"ALL BACKED  {len(bb)} picks · one per player-stat · best edge first · notes only (skips: v MIL, minutes limit)",
                    ["Pick", "Price", "Read", "Edge", "Notes"], rows_b, right={1, 2, 3})
         jl = job_legs(date, gl, jobs, avgs_of)
@@ -2335,6 +2359,12 @@ def main(argv=None):
                 print(_c("   other SGM legs: " + "; ".join(f"{label(x)} @{x['price']}" for x in rest), DIM))
         for pl, ddp, stat, sp_ in dd_singles(gl, sp):
             print(_c(f"   DD tip: {pl} double-double @{ddp}, but 10+ {stat} is @{sp_}: take the single", DIM))
+    ms = main_line_straights(slate_main)
+    if ms:
+        _table(f"MAIN-LINE STRAIGHTS  {len(ms)} · backed 1.70-2.20 · edge +0.20 · one per player · $2 each"
+               " · Dec backtest 58% hit, +10.8% (366)", ["Pick", "Price", "Read", "Edge", "Notes"],
+               [[label(x), f"{x['price']:.2f}", f"{x['read']:.0%}", f"{x['read'] - 1 / x['price']:+.2f}", x["_note"]]
+                for x in ms], right={1, 2, 3})
     sm = straights_multi(slate_straights)
     if sm:
         _table(f"STRAIGHTS MULTI  every clean straight together · $2 · ~{sm['price']:.1f} · Chance {sm['chance']:.1%}"
